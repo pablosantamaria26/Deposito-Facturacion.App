@@ -9264,10 +9264,11 @@ var qrcode = function() {
          <button class="qrp-btn ghost" onclick="event.stopPropagation();qrVerComprobante()">Ver</button>
          <button class="qrp-btn nc" onclick="event.stopPropagation();qrAbrirNC()">↩️ Nota de crédito</button>
          <button class="qrp-btn ok" onclick="event.stopPropagation();qrImprimirComprobante()">🖨️ Imprimir remito</button>`
-      : `<span class="qrp-nota">El remito se emite al facturar el pedido</span>
+      : (p.estado === "facturado" ? `<span class="qrp-nota" style="color:#b91c1c;font-weight:800">⚠️ Facturado sin remito de Queruclor</span>
+         <button class="qrp-btn ok" id="qrpEmitirAhora" onclick="event.stopPropagation();qrEmitirRemitoPendiente()">Emitir remito ahora</button>` : `<span class="qrp-nota">El remito se emite al facturar el pedido</span>
          <button class="qrp-btn ghost" onclick="event.stopPropagation();qrVerBorrador()" ${v.sinPrecio ? "disabled" : ""}>
            👁️ Ver borrador
-         </button>`;
+         </button>`);
 
     /* 20/10/2026: el bloque va pegado al pie y crecía hasta tapar la lista
        (sello del despacho, acciones y hasta tres avisos, siempre a la vista).
@@ -9296,7 +9297,7 @@ var qrcode = function() {
           <span class="qrp-ver">${abierto ? "Ocultar" : "Ver detalle"}</span>
         </div>
 
-        ${ya && !abierto ? `<div class="qrp-acc qrp-acc-min">${acciones}</div>` : ""}
+        ${(ya || p.estado === "facturado") && !abierto ? `<div class="qrp-acc qrp-acc-min">${acciones}</div>` : ""}
 
         <div class="qrp-cuerpo" ${abierto ? "" : "hidden"}>
           ${htmlSello(p)}
@@ -9734,6 +9735,38 @@ var qrcode = function() {
       return r;
     };
   }
+
+  /* 01/12/2026 · Pedido FACTURADO sin remito de Queruclor (la emisión de arriba falló y solo avisó): el mismo bloque, a pedido.
+     qr_emitir_remito es idempotente por pedido, así que si otro equipo ya lo emitió, devuelve ese. */
+  window.qrEmitirRemitoPendiente = async function () {
+    const p = pedido();
+    if (!p || p.estado !== "facturado") { if (typeof toast === "function") toast("Solo para un pedido ya facturado.", "error"); return; }
+    if (comprobanteDe(p.id)) { pintarPanel(); if (typeof toast === "function") toast("Este pedido ya tiene su remito."); return; }
+    if (!(separar().queruclor.length > 0)) { if (typeof toast === "function") toast("Este pedido no tiene artículos de Queruclor para el remito.", "error"); return; }
+    const b = document.getElementById("qrpEmitirAhora"); if (b) { b.disabled = true; b.textContent = "Emitiendo…"; }
+    try {
+      const comp = emitir();
+      if (window.Stock && p.sig) {
+        const v = valorizar(); const liberados = new Set();
+        for (const r of v.reng) { if (!r.cobrado && r.ean && !liberados.has(r.ean)) { liberados.add(r.ean); Stock.liberar(p.sig, r.ean, "FACTURACIÓN"); } }
+        if (Stock.ajustarReserva && comp && comp.renglones) {
+          const salen = comp.renglones.filter(r => r.ean).map(r => (r.modo === "surtida" || r.modo === "mixta" || r.sueltas || r.cajas == null)
+            ? { ean: r.ean, unidades: Number(r.unidades) || 0 } : { ean: r.ean, cajas: Number(r.cajas) || 0 });
+          Stock.ajustarReserva(p.sig, salen, (typeof currentUser !== "undefined" ? currentUser : "LAURA"));
+          if (Stock.completarReserva) { try { Stock.completarReserva(p.sig, salen, (typeof currentUser !== "undefined" ? currentUser : "LAURA")); } catch (e) { console.warn("[stock] no se pudo completar la reserva con el remito:", e); } }
+        }
+        Stock.despachar(p.sig, (typeof currentUser !== "undefined" ? currentUser : "LAURA"));
+      }
+      pintarPanel();
+      if (typeof toast === "function") toast("✅ Remito " + (comp && comp.numero ? comp.numero : "") + " emitido.");
+      abrirImpresion(comp);
+    } catch (e) {
+      console.error("[qr] no se pudo emitir el remito pendiente:", e);
+      const msj = "⚠️ No se pudo emitir el remito de Queruclor: " + (e && e.message ? e.message : e) + ".";
+      if (typeof toast === "function") toast(msj, "error"); else alert(msj);
+      if (b) { b.disabled = false; b.textContent = "Emitir remito ahora"; }
+    }
+  };
 
   /* ── Qué imprimir, después de facturar ────────────────────────────
      Son dos impresoras distintas: la A4 para el remito y la térmica para
