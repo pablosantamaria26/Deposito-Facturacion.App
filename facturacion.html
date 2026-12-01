@@ -8843,7 +8843,7 @@ var qrcode = function() {
       if (r.modo === "surtida" || r.modo === "mixta") {
         const k = r.item_id || r.familia || r.nombre;
         if (!vistos.has(k)) { vistos.add(k); n += Number(r.cajas_familia) || 0; }
-      } else if (r.modo === "sueltas") n += (global.Etiquetas && Etiquetas.cajasDeSueltas) ? Etiquetas.cajasDeSueltas(r.ean, r.unidades, r.uc) : 0;
+      } else if (r.modo === "sueltas") n += (window.Etiquetas && Etiquetas.cajasDeSueltas) ? Etiquetas.cajasDeSueltas(r.ean, r.unidades, r.uc) : 0;
       else n += Number(r.cajas) || 0;
     }
     return n;
