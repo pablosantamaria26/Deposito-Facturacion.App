@@ -2282,6 +2282,7 @@ body.compacta:not(.m-comoda) #app #itemsPanel .m-chq-r, body.m-densa #app #items
     <div class="conn-dot" id="connDot"></div>
     <a href="./index.html"><img src="./logo.jpeg" alt="ML" class="logo-header" onerror="this.style.display='none'"/></a>
     <div class="topbar-title">🧾 Facturación ML</div>
+    <button id="impSem" type="button" class="imp-sem" hidden title="Impresora de Depósito"></button>
     <a id="btnImpresora" class="nav-ped" href="./impresora.html" target="_blank" rel="noopener" title="Impresora térmica de Depósito: estado, reposiciones por autorizar, pausa" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px">🖨️ Impresora</a>
     <!-- Pantalla dividida: lista de pedidos plegada + anterior/siguiente -->
     <button id="btnListaPedidos" onclick="toggleListaPedidos()" title="Ver la lista de pedidos">☰ Pedidos</button>
@@ -14553,6 +14554,8 @@ var qrcode = function() {
   const esQr = it => { try { return !!(window.QRParse && QRParse.parseQueruclor(it.descripcion)); } catch (e) { return false; } };
   const opNuevo = () => "fc-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
   const st = { pid: null, estado: null, cargando: false, error: null, ocupado: false, ultimo: null };
+  /* 02/12/2026: una etiqueta repuesta lleva una franja negra arriba (dentro del margen de 3 mm; no mueve nada). */
+  const marcarReposicion = html => String(html).replace(".etq{", ".etq{position:relative;").replace(/<div class="etq"([^>]*)>/g, m => m + '<div class="etq-repo" style="position:absolute;top:0;left:0;right:0;height:3mm;background:#000;color:#fff;font:900 2.3mm/3mm Arial,Helvetica,sans-serif;text-align:center;letter-spacing:.4mm">REPOSICIÓN · COPIA DE LA ETIQUETA</div>');
 
   async function llamar(fn, body) {
     const r = await fetch("/rest/v1/rpc/" + fn, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store" });
@@ -14661,7 +14664,10 @@ var qrcode = function() {
       if (!codigos.length) { aviso("Esas etiquetas ya están impresas. Para una que se rompió o se perdió, usá «Reponer una».", "warn"); return; }
       const sub = htmlDeCodigos(p, arts, bultos, codigos);
       const r = await llamar("qr_imp_pedir", { p: { op: opNuevo(), pedido: String(p.id), tipo: "tira", codigos, etiquetas: sub.n, html: sub.html, quien: quien(), dispositivo: "facturacion", motivo } });
-      if (!r || !r.ok) throw new Error((r && r.motivo) || "no se pudo pedir");
+      if (!r || !r.ok) {
+        if (r && (r.razon === "en_curso" || r.razon === "en_windows") && window.qrSemaforo) setTimeout(() => qrSemaforo.abrir(), 400);
+        throw new Error(((r && r.motivo) || "no se pudo pedir") + (r && (r.razon === "en_curso" || r.razon === "en_windows") ? " Mirá el semáforo de la impresora, arriba: ahí está el botón para destrabarlo." : ""));
+      }
       st.ultimo = { texto: "Pedida a la impresora: " + sub.n + (sub.n === 1 ? " etiqueta" : " etiquetas") + " · " + motivo, id: r.trabajo && r.trabajo.id };
       aviso("Pedida a la impresora · " + sub.n + (sub.n === 1 ? " etiqueta" : " etiquetas"), "ok");
     } catch (x) { aviso("No se imprimió: " + x.message, "error"); st.ultimo = { texto: "No se imprimió: " + x.message, error: true }; }
@@ -14676,7 +14682,7 @@ var qrcode = function() {
       const elegida = await hoja({ titulo: "¿Qué caja se repone?", texto: "Se repone UNA etiqueta por vez, con el mismo código de esa caja.", opciones: impresas.map(c => "Caja N° " + String(c.n).padStart(3, "0")), ok: "Elegir" });
       if (!elegida) return; const n = Number((elegida.match(/N° (\d+)/) || [])[1]); caja = impresas.find(c => c.n === n) || caja;
     }
-    const motivo = await hoja({ titulo: "Reponer la etiqueta de la caja N° " + String(caja.n).padStart(3, "0"), texto: "Una copia con el mismo código. La reposición la autoriza oficina: la pedís vos y queda autorizada a tu nombre.",
+    const motivo = await hoja({ titulo: "Reponer la etiqueta de la caja N° " + String(caja.n).padStart(3, "0"), texto: "Una copia con el mismo código y la franja REPOSICIÓN. Sale directo y queda registrada a tu nombre.",
       opciones: ["Se rompió o se perdió", "Salió mal impresa", "Otro"], ok: "Reponer" });
     if (!motivo) return;
     st.ocupado = true; pintar();
@@ -14684,7 +14690,7 @@ var qrcode = function() {
       const arts = articulos(p, items()); const bultos = await prepararCodigos(p, arts);
       const info = bultos.__info || {}, codigo = Object.keys(info).find(c => Number(info[c].n) === Number(caja.n));
       if (!codigo) throw new Error("no se encontró el código de la caja N° " + caja.n);
-      const sub = htmlDeCodigos(p, arts, bultos, [codigo]);
+      const sub = htmlDeCodigos(p, arts, bultos, [codigo]); sub.html = marcarReposicion(sub.html);
       const op = opNuevo();
       const r = await llamar("qr_imp_pedir", { p: { op, pedido: String(p.id), tipo: "reimpresion", codigos: [codigo], etiquetas: sub.n, html: sub.html, quien: quien(), dispositivo: "facturacion", motivo } });
       if (!r || !r.ok) throw new Error((r && r.motivo) || "no se pudo pedir");
@@ -14693,7 +14699,7 @@ var qrcode = function() {
         const a = await llamar("qr_imp_autorizar", { p: { id, aprobar: true, quien: quien() } });
         if (!a || !a.ok) throw new Error("quedó pedida pero sin autorizar: " + ((a && a.motivo) || "?"));
       }
-      st.ultimo = { texto: "Reposición de la caja N° " + String(caja.n).padStart(3, "0") + " autorizada por " + quien() + " y pedida a la impresora · " + motivo, id };
+      st.ultimo = { texto: "Reposición de la caja N° " + String(caja.n).padStart(3, "0") + " pedida a la impresora por " + quien() + " (sale con la franja REPOSICIÓN) · " + motivo, id };
       aviso("Reposición pedida a la impresora", "ok");
     } catch (x) { aviso("No se repuso: " + x.message, "error"); st.ultimo = { texto: "No se repuso: " + x.message, error: true }; }
     finally { st.ocupado = false; try { st.estado = await leer(p); } catch (e) {} pintar(); }
@@ -14723,7 +14729,7 @@ var qrcode = function() {
       <div class="fc-cuerpo">${filasHtml || (e ? '<div class="fc-nota">Sin cajas de Queruclor para etiquetar.</div>' : "")}
       <div class="fc-pie">${faltanTotal ? `<button type="button" class="fc-b ok" data-imprimir=""${dis}>Imprimir todas las que faltan</button>` : ""}${lista ? `<button type="button" class="fc-b ghost" data-devolver${dis}>↩ Devolver a Depósito</button>` : ""}</div>
       ${st.ultimo ? `<div class="fc-ult${st.ultimo.error ? " mal" : ""}">${esc(st.ultimo.texto)}</div>` : ""}
-      <div class="fc-nota">Solo para imprevistos: lo normal es que Depósito imprima las etiquetas al preparar. Reponer una ya impresa queda autorizado a tu nombre.</div></div></details>`;
+      <div class="fc-nota">Solo para imprevistos: lo normal es que Depósito imprima las etiquetas al preparar. Reponer una ya impresa sale con la franja REPOSICIÓN y queda registrada a tu nombre. Si algo se traba, el semáforo de arriba dice qué hacer.</div></div></details>`;
     const ancla = $("mChequeo") || $("qrPrepFact") || $("qrPanel");
     if (ancla && ancla.parentNode === ip) { if (sec.nextSibling !== ancla) ip.insertBefore(sec, ancla); } else if (sec.parentNode !== ip) ip.insertBefore(sec, ip.firstChild);
   }
@@ -14755,6 +14761,158 @@ var qrcode = function() {
   window.qrContingencia = { faltaQr, refrescar: () => refrescar(true), imprimir, reponer, devolver, estado: () => st.estado, version: "2026-11-25" };
 })();
 </script>
+<script id="impSemaforoMod">
+/* ═══ Facturación · Semáforo de la impresora de Depósito (02/12/2026 · produccion/facturacion-semaforo-parche.js) ═══════════════
+   Lo que la oficina tiene que ver sin buscarlo: 🟢 nada pendiente · 🟡 Depósito imprimiendo · 🔴 algo espera a alguien, con el botón
+   que lo resuelve. Datos: qr_imp_semaforo (una lectura liviana; el color se decide acá con el reloj de esta PC y se recalcula cada
+   30 s sin consultar). Cadencia: 30 s con algo en curso o rojo; 5 min en verde; nada si la pantalla no está en uso. */
+(function () {
+  "use strict";
+  if (window.qrSemaforo) return;
+  const $ = id => document.getElementById(id);
+  const esc = x => String(x == null ? "" : x).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const aviso = (t, tipo) => { try { if (typeof toast === "function") toast(t, tipo || ""); } catch (e) {} };
+  const quien = () => { try { return (typeof currentUser !== "undefined" && currentUser) || localStorage.getItem("factUser") || "LAURA"; } catch (e) { return "LAURA"; } };
+  async function rpc(fn, p) {
+    const r = await fetch("/rest/v1/rpc/" + fn, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p: p || {} }), cache: "no-store" });
+    let j = null; try { j = await r.json(); } catch (e) {}
+    if (!r.ok) throw new Error((j && (j.message || j.motivo)) || ("error " + r.status));
+    return j;
+  }
+  const MIN = 60000;
+  const st = { datos: null, leido: 0, leyendo: false, abierto: false, error: null, timer: null, ocupado: false, ultColor: null };
+  const nombre = it => it.pidio || "Depósito";
+  const ped = it => (it.codigo_corto ? "pedido " + it.codigo_corto : "un pedido") + (it.cliente ? " · " + it.cliente : "");
+  const mins = iso => Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / MIN));
+  const etq = n => n + (n === 1 ? " etiqueta" : " etiquetas");
+  /* Qué pasa y qué botón lo resuelve. Se calcula con el reloj de esta PC. */
+  function clasificar(d) {
+    const out = []; if (!d) return { color: "gris", items: out };
+    const ag = d.agente, pcMuerta = !ag || ag.segundos > 120;
+    const add = (color, it, titulo, texto, acciones) => out.push({ color, it: it || {}, titulo, texto, acciones: acciones || [] });
+    for (const it of d.items || []) {
+      const m = mins(it.desde || it.solicitada_at);
+      switch (it.estado) {
+        case "autorizacion": add("rojo", it, "Reposición esperando a la oficina · " + ped(it), nombre(it) + " pidió reponer " + etq(it.etiquetas) + (it.motivo ? " (" + it.motivo + ")" : "") + " hace " + m + " min. Hasta que alguien la autorice, no sale.", ["autorizar"]); break;
+        case "solicitada":
+          if (pcMuerta) add("rojo", it, "La PC de la impresora no responde · " + ped(it), "Hay " + etq(it.etiquetas) + " esperando. La PC de Depósito está apagada o sin internet" + (ag ? " desde hace " + Math.round(ag.segundos / 60) + " min" : "") + ". Que alguien la prenda: cuando vuelva, sale sola.", ["abrir"]);
+          else if (m >= 2) add("rojo", it, "La PC no toma la impresión · " + ped(it), "Pedida hace " + m + " min y la PC todavía no la tomó.", ["abrir", "panel"]);
+          else add("amarillo", it, "Imprimiendo · " + ped(it), "", []);
+          break;
+        case "tomada": case "enviada":
+          if (m >= 3) add("rojo", it, "La impresión no termina · " + ped(it), "Hace " + m + " min que la PC la mandó y no avisa que salió. Fijate la impresora o preguntale a " + nombre(it) + ".", ["abrir", "panel"]);
+          else add("amarillo", it, "Imprimiendo · " + ped(it), "", []);
+          break;
+        case "detenida": { const c = (it.detalle || {}).codigo;
+          add("rojo", it, (c === "sin_papel" ? "Sin rollo de etiquetas" : "Impresora trabada") + " · " + ped(it), (c === "sin_papel" ? "La impresora avisa que no tiene papel." : "La impresión quedó detenida en la PC" + (it.error ? " (" + it.error + ")" : "") + ".") + " Cuando esté lista, tocá Continuar. Si no va a salir, cancelala en la PC y " + nombre(it) + " la vuelve a pedir desde su celular.", it.orden ? ["esperar"] : ["continuar", "cancelar_pc"]); break; }
+        case "incierta": add("rojo", it, "No se sabe si salió · " + ped(it), nombre(it) + " tiene que mirar la impresora y contestar en su celular si salieron.", ["abrir"]); break;
+        case "impresa":
+          if (m >= 10) add("rojo", it, nombre(it) + " no contestó si salieron · " + ped(it), "La PC mandó " + etq(it.etiquetas) + " hace " + m + " min y " + nombre(it) + " todavía no dijo si salieron. Preguntale.", ["abrir"]);
+          else add("amarillo", it, "Etiquetas saliendo · " + ped(it), "", []);
+          break;
+        case "fallida": if (!it.ultima_tira_despues) add("rojo", it, "No se pudo imprimir · " + ped(it), (it.error || "La PC no pudo imprimirla.") + " Se puede volver a mandar desde el pedido.", ["reenviar"]); break;
+        case "no_salio": if (!it.ultima_tira_despues && m < 120) add("rojo", it, nombre(it) + " marcó que no salió · " + ped(it), "Hace " + m + " min marcó que las etiquetas no salieron y no las volvió a pedir. Podés mandarlas desde acá.", ["reenviar"]); break;
+        case "cancelada": add("rojo", it, "Se canceló en la PC · " + ped(it), nombre(it) + " tiene que decir en su celular qué etiquetas salieron.", ["abrir"]); break;
+      }
+    }
+    for (const h of d.huerfanos || []) add("rojo", { id: h.trabajo, pedido_id: h.pedido_id, codigo_corto: h.codigo_corto, cliente: h.cliente }, "Impresión vieja trabada en la PC" + (h.codigo_corto ? " · pedido " + h.codigo_corto : ""), "Quedó en la cola de Windows (" + (h.documento || "") + "). Mientras esté ahí, no sale nada nuevo de ese pedido.", h.trabajo ? (h.orden ? ["esperar"] : ["borrar"]) : ["panel"]);
+    if (d.pausa && d.pausa.activa) add("amarillo", {}, "Impresión en pausa" + (d.pausa.quien ? " por " + d.pausa.quien : ""), d.pausa.motivo || "", ["panel"]);
+    if (pcMuerta && ag && !out.length) add("amarillo", {}, "La PC de la impresora no responde", "Desde hace " + Math.round(ag.segundos / 60) + " min. Si hay que imprimir algo, que alguien la prenda.", []);
+    const color = out.some(x => x.color === "rojo") ? "rojo" : out.length ? "amarillo" : "verde";
+    return { color, items: out };
+  }
+  function pintarPill() {
+    const b = $("impSem"); if (!b) return;
+    const c = clasificar(st.datos), rojos = c.items.filter(x => x.color === "rojo");
+    b.hidden = false; b.className = "imp-sem " + c.color;
+    b.textContent = c.color === "rojo" ? "🔴 " + (rojos.length === 1 ? rojos[0].titulo : rojos.length + " problemas con las etiquetas") : c.color === "amarillo" ? "🟡 Depósito imprimiendo" : st.error ? "⚪ Impresora: sin datos" : "🟢 Etiquetas OK";
+    b.title = c.color === "rojo" ? "Tocá para ver qué pasa y destrabarlo" : "Impresora de Depósito";
+    if (c.color === "rojo" && st.ultColor !== "rojo") { try { b.animate([{ transform: "scale(1)" }, { transform: "scale(1.08)" }, { transform: "scale(1)" }], { duration: 600, iterations: 3 }); } catch (e) {} }
+    st.ultColor = c.color;
+    if (st.abierto) pintarPanel(c);
+  }
+  function pintarPanel(c) {
+    let v = $("impSemPanel");
+    if (!st.abierto) { if (v) v.remove(); return; }
+    if (!v) {
+      v = document.createElement("div"); v.id = "impSemPanel"; v.className = "imp-sem-velo"; document.body.appendChild(v);
+      v.addEventListener("click", ev => { const b = ev.target.closest("[data-a]"); if (b) { accion(b.dataset.a, b.dataset.id, b.dataset.p); return; } if (ev.target === v || ev.target.closest("[data-cerrar]")) cerrar(); });
+    }
+    c = c || clasificar(st.datos);
+    const bt = (a, id, p, txt, cls) => `<button type="button" class="fc-b ${cls || "ok"}" data-a="${a}" data-id="${esc(id || "")}" data-p="${esc(p || "")}"${st.ocupado ? " disabled" : ""}>${txt}</button>`;
+    const acc = x => x.acciones.map(a => ({
+      autorizar: bt("autorizar", x.it.id, "", "Autorizar: que salga"), continuar: bt("continuar", x.it.id, "", "Ya está lista: continuar"),
+      cancelar_pc: bt("cancelar_pc", x.it.id, "", "No sale: cancelar en la PC", "warn"), borrar: bt("borrar", x.it.id, "", "Borrar de la PC", "warn"),
+      reenviar: bt("reenviar", x.it.id, x.it.pedido_id, "Abrir el pedido y mandar lo que falta"), abrir: x.it.pedido_id ? bt("abrir", x.it.id, x.it.pedido_id, "Abrir el pedido", "ghost") : "",
+      panel: `<a class="fc-b ghost" href="./impresora.html" target="_blank" rel="noopener">Panel Impresora</a>`, esperar: `<span class="imp-sem-m">⏳ Orden enviada a la PC…</span>`,
+    }[a] || "")).join("");
+    v.innerHTML = `<div class="imp-sem-caja" role="dialog" aria-modal="true" aria-label="Impresora de Depósito">
+      <div class="imp-sem-h"><b>${c.color === "rojo" ? "🔴 Hay que destrabar la impresión" : c.color === "amarillo" ? "🟡 Depósito está imprimiendo" : "🟢 Etiquetas al día"}</b><button type="button" class="imp-sem-x" data-cerrar aria-label="Cerrar">✕</button></div>
+      ${c.items.length ? c.items.map(x => `<div class="imp-sem-it ${x.color}"><b>${esc(x.titulo)}</b>${x.texto ? `<p>${esc(x.texto)}</p>` : ""}${x.acciones.length ? `<div class="imp-sem-acc">${acc(x)}</div>` : ""}</div>`).join("") : `<p class="imp-sem-m">No hay nada pendiente con las etiquetas${st.datos && st.datos.agente ? " · PC " + esc(st.datos.agente.estado_impresora || "") + " · agente " + esc(st.datos.agente.version || "") : ""}.</p>`}
+      <div class="imp-sem-pie"><span class="imp-sem-m">${st.error ? esc(st.error) : st.leido ? "Leído " + new Date(st.leido).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) : ""}</span><button type="button" class="fc-b ghost" data-a="refrescar"${st.leyendo ? " disabled" : ""}>${st.leyendo ? "Actualizando…" : "Actualizar"}</button><a class="fc-b ghost" href="./impresora.html" target="_blank" rel="noopener">Panel completo</a></div></div>`;
+  }
+  function cerrar() { st.abierto = false; pintarPanel(); }
+  async function leer() {
+    if (st.leyendo) return; st.leyendo = true;
+    try { st.datos = await rpc("qr_imp_semaforo", {}); st.error = null; st.leido = Date.now(); }
+    catch (e) { st.error = "Sin conexión con la impresora de Depósito: " + e.message; }
+    st.leyendo = false; pintarPill(); programar();
+  }
+  function enUso() { try { return typeof appEnUso === "function" ? appEnUso() : !document.hidden; } catch (e) { return !document.hidden; } }
+  function programar() {
+    clearTimeout(st.timer);
+    const ms = clasificar(st.datos).color === "verde" ? 5 * MIN : 30000;
+    st.timer = setTimeout(() => { if (enUso()) leer(); else programar(); }, ms);
+  }
+  async function accion(a, id, pid) {
+    if (st.ocupado) return; st.ocupado = true; pintarPanel();
+    try {
+      let r;
+      if (a === "refrescar") { await leer(); return; }
+      if (a === "autorizar") { r = await rpc("qr_imp_autorizar", { id, aprobar: true, quien: quien() }); aviso(r.ok ? "Listo: sale por la PC de Depósito" : (r.motivo || "No se pudo"), r.ok ? "ok" : "error"); }
+      if (a === "continuar") { r = await rpc("qr_imp_orden", { id, orden: "reanudar", quien: quien() }); aviso(r.ok ? "Orden enviada a la PC" : (r.motivo || "No se pudo"), r.ok ? "ok" : "error"); }
+      if (a === "cancelar_pc" || a === "borrar") { r = await rpc("qr_imp_orden", { id, orden: "cancelar", quien: quien() }); aviso(r.ok ? "Orden enviada a la PC" : (r.motivo || "No se pudo"), r.ok ? "ok" : "error"); }
+      if (a === "abrir" || a === "reenviar") {
+        cerrar();
+        if (pid && typeof seleccionar === "function") { try { await seleccionar(pid); } catch (e) { aviso("No se pudo abrir el pedido: " + e.message, "error"); return; } }
+        if (a === "reenviar") setTimeout(() => { try { if (!window.qrContingencia) return; qrContingencia.refrescar(); setTimeout(() => { const sec = $("mContingencia"); if (sec) { sec.scrollIntoView({ behavior: "smooth", block: "center" }); const d = sec.querySelector("details"); if (d) d.open = true; } qrContingencia.imprimir(null); }, 900); } catch (e) {} }, 400);
+        return;
+      }
+      if (["autorizar", "continuar", "cancelar_pc", "borrar"].includes(a)) await leer();
+    } catch (e) { aviso("Sin conexión: no se hizo. " + e.message, "error"); }
+    finally { st.ocupado = false; pintarPanel(); }
+  }
+  function iniciar() {
+    const b = $("impSem"); if (!b) return;
+    b.onclick = () => { st.abierto = !st.abierto; pintarPanel(); if (st.abierto && Date.now() - st.leido > 20000) leer(); };
+    setInterval(() => { if (st.datos) pintarPill(); }, 30000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - st.leido > MIN) leer(); });
+    document.addEventListener("keydown", ev => { if (ev.key === "Escape" && st.abierto) cerrar(); });
+    leer();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", iniciar); else iniciar();
+  window.qrSemaforo = { abrir: () => { st.abierto = true; pintarPanel(); leer(); }, cerrar, leer, clasificar, estado: () => st, version: "2026-12-02" };
+})();
+</script>
+<style id="impSemaforoCss">
+  #app .topbar > #impSem, #impSem{ display:inline-flex; align-items:center; gap:4px; order:3; font:inherit; font-size:13px; line-height:1.2; cursor:pointer; margin:0 4px; }
+  #impSem[hidden]{ display:none; }
+  #impSem.imp-sem{ max-width:min(44vw, 520px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:800; border-radius:999px; padding:4px 12px; }
+  #impSem.imp-sem.verde{ background:#ecfdf5; color:#065f46; border:1px solid #a7f3d0; }
+  #impSem.imp-sem.amarillo{ background:#fffbeb; color:#92400e; border:1px solid #fcd34d; }
+  #impSem.imp-sem.rojo{ background:#dc2626; color:#fff; border:1px solid #b91c1c; box-shadow:0 0 0 3px rgba(220,38,38,.25); }
+  #impSem.imp-sem.gris{ background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; }
+  .imp-sem-velo{ position:fixed; inset:0; z-index:2147482000; background:rgba(15,23,42,.45); display:flex; align-items:flex-start; justify-content:center; padding:64px 12px 12px; }
+  .imp-sem-caja{ background:#fff; color:#0f172a; width:100%; max-width:620px; max-height:calc(100vh - 80px); overflow:auto; border-radius:14px; box-shadow:0 20px 60px rgba(0,0,0,.35); padding:14px 16px 12px; display:flex; flex-direction:column; gap:10px; font-size:15px; }
+  .imp-sem-h{ display:flex; align-items:center; justify-content:space-between; gap:10px; } .imp-sem-h b{ font-size:18px; }
+  .imp-sem-x{ border:0; background:#f1f5f9; border-radius:999px; width:36px; height:36px; font-size:16px; cursor:pointer; }
+  .imp-sem-it{ border:1px solid #cbd5e1; border-left-width:6px; border-radius:10px; padding:10px 12px; background:#f8fafc; }
+  .imp-sem-it.rojo{ border-color:#fca5a5; border-left-color:#dc2626; background:#fef2f2; } .imp-sem-it.amarillo{ border-color:#fcd34d; border-left-color:#f59e0b; background:#fffbeb; }
+  .imp-sem-it b{ display:block; font-size:16px; } .imp-sem-it p{ margin:4px 0 0; line-height:1.4; }
+  .imp-sem-acc{ display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; } .imp-sem-acc .fc-b{ min-height:40px; font-size:15px; }
+  .imp-sem-pie{ display:flex; gap:8px; align-items:center; justify-content:flex-end; flex-wrap:wrap; } .imp-sem-pie .imp-sem-m{ margin-right:auto; }
+  .imp-sem-m{ color:#64748b; font-size:13.5px; }
+</style>
 <script id="qrActualizador" data-sw="./service-worker.js">
 /* ═══════════════════════════════════════════════════════════════════
    ACTUALIZADOR COMÚN (19/11/2026) — Reparto, Caja, Depósito, Facturación y Admin.
