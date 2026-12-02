@@ -13234,7 +13234,7 @@ var qrcode = function() {
     const b = $("mesaMas"); const dev = $("btnDevoluciones"); const compacta = document.body.classList.contains("compacta"); const dia = $("diaChip");
     abrirPop(b, `
       <button type="button" class="m-b" data-ir="inicio">Inicio <small>vista general</small></button>
-      <button type="button" class="m-b" data-ir="impresora">Impresora de Depósito <small>otra ventana</small></button>
+      <button type="button" class="m-b" data-ir="impresora">Impresora de Depósito <small>avisos</small></button>
       <button type="button" class="m-b" data-ir="dev" ${dev ? "" : "disabled"}>Devoluciones ${dev ? "" : "<small>no disponible</small>"}</button>
       <button type="button" class="m-b" data-ir="hoy">Facturados hoy <small>${esc(dia && dia.style.display !== "none" ? dia.textContent : "sin cargar")}</small></button>
       <div class="m-sep"></div>
@@ -13305,7 +13305,7 @@ var qrcode = function() {
       <div class="m-home-bottom">
         <section><h2>En esta mesa</h2><ol><li><b>Revisá lo preparado</b><span>Habituales y Queruclor según lo que tenga el pedido.</span></li><li><b>Resolvé los faltantes</b><span>Cantidades, reemplazos y observaciones a la vista.</span></li><li><b>Confirmá la facturación</b><span>Con el remito y la etiqueta de total del circuito actual.</span></li></ol></section>
         <section class="m-home-atajos"><h2>Accesos de oficina</h2>
-          <button type="button" class="m-b" data-ir="impresora">Impresora de Depósito <span>↗</span></button>
+          <button type="button" class="m-b" data-ir="impresora">Impresora de Depósito <span>→</span></button>
           <button type="button" class="m-b" data-ir="proceso">Pedidos en proceso <span>→</span></button>
           <button type="button" class="m-b" data-ir="historial">Consultar historial <span>→</span></button></section>
       </div>
@@ -13925,7 +13925,7 @@ var qrcode = function() {
     const lista = Object.values(st.trabajos).filter(j => !j.oculta && Date.now() - j.t < 2 * 3600000 && !(OK.has(j.estado) && j.fin && Date.now() - j.fin > 120000)).sort((a, c) => c.t - a.t).slice(0, 4);
     b.innerHTML = lista.map(j => {
       const activo = !FINAL.has(j.estado);
-      const impresoraPanel = `<a href="./impresora.html" target="_blank" rel="noopener">Abrir Impresora</a>`;
+      const impresoraPanel = `<a href="#" onclick="if (window.qrSemaforo) qrSemaforo.abrir(); return false;">Ver qué hacer</a>`;
       const acciones = activo ? (j.estado === "solicitada" ? `<button type="button" data-q="cancelar" data-op="${esc(j.op)}">Cancelar</button>` : j.estado === "detenida" ? impresoraPanel : "")
         : (j.reintentable && j.html ? `<button type="button" class="prim" data-q="reintentar" data-op="${esc(j.op)}">Reintentar</button>` : "") +
           (["no_enviada", "fallida", "cancelada", "vencida"].includes(j.estado) && j.html ? `<button type="button" data-q="navegador" data-op="${esc(j.op)}">Imprimir desde el navegador</button>` : "") +
@@ -14790,6 +14790,7 @@ var qrcode = function() {
   /* Regla (Pablo, 02/12): Laura no mira el semáforo salvo que tenga que hacer algo. VERDE mientras no haga falta su mano;
      ROJO solo con algo que ella resuelve o tiene que avisar; AMARILLO solo con la pausa de oficina. */
   const enHorario = f => { const w = f.getDay(), m = f.getHours() * 60 + f.getMinutes(); return w >= 1 && w <= 5 && m >= 390 && m < 1080; };
+  /* impresion-apb 02/12/2026 */
   function clasificar(d) {
     const out = []; if (!d) return { color: "gris", items: out };
     const ahora = Date.now() - (st.desfase || 0);   // hora del servidor
@@ -14797,49 +14798,63 @@ var qrcode = function() {
     const hor = enHorario(new Date(ahora)), ag = d.agente, pausa = !!(d.pausa && d.pausa.activa);
     const pcMuerta = !ag || ag.segundos > (hor ? 120 : 960);   // fuera de horario la PC revisa cada 15 min
     const add = (color, it, titulo, texto, acciones) => out.push({ color, it: it || {}, titulo, texto, acciones: acciones || [] });
-    const quien = it => it.pidio || "Depósito";
-    const que = it => it.tipo === "remito" ? "el remito" : it.tipo === "total" ? "la etiqueta de total" : it.tipo === "reimpresion" ? "la reposición" : etq(it.etiquetas);
+    const quien = it => it.pidio && !it.desde_facturacion ? it.pidio : "Rodri";
     const enCola = new Set((d.huerfanos || []).map(h => h.trabajo).filter(Boolean));
     const enWin = it => it.en_windows || enCola.has(it.id);
-    const trabada = it => it.orden ? ["esperar"] : ["continuar", "cancelar_pc"];
+    const MIRAR = "Pedile a alguien de Depósito que mire la impresora: que esté prendida, con rollo y sin luz roja. Si en 10 minutos sigue igual, avisale a Pablo.";
+    const trabadaEnPC = it => add("rojo", it, "La impresión quedó trabada en la PC · " + ped(it), "Si la impresora de Depósito está prendida y con rollo, tocá el botón verde. Si no va a salir, tocá «No va a salir».", it.orden ? ["esperar"] : ["continuar", "cancelar_pc"]);
+    const noContesto = it => add("rojo", it, quien(it) + " no contestó si salieron las etiquetas · " + ped(it), "Preguntale a " + quien(it) + ". Lo contesta en su celular y este aviso se va solo.", []);
     let imprimiendo = false;
     const ocupada = (d.items || []).some(it => it.estado === "tomada" || it.estado === "enviada");
     for (const it of d.items || []) {
       const m = mins(it.desde || it.solicitada_at), doc = it.tipo === "remito" || it.tipo === "total";
+      const papel = it.tipo === "remito" ? "el remito" : it.tipo === "total" ? "la etiqueta de total" : it.tipo === "reimpresion" ? "la etiqueta repuesta" : "las etiquetas";
       switch (it.estado) {
-        case "autorizacion": add("rojo", it, "Reposición esperando a la oficina · " + ped(it), quien(it) + " pidió reponer " + etq(it.etiquetas) + (it.motivo ? " (" + it.motivo + ")" : "") + " hace " + m + " min. Hasta que alguien la autorice, no sale.", ["autorizar"]); break;
+        case "autorizacion": add("rojo", it, quien(it) + " pidió reponer una etiqueta · " + ped(it), "Tocá el botón verde y sale sola por la impresora de Depósito.", ["autorizar"]); break;
         case "solicitada":
-          if (pausa) break;   // la pausa se ve abajo
-          if (pcMuerta && m >= 2) add("rojo", it, "La PC de la impresora está apagada · " + ped(it), "Hay " + que(it) + " esperando hace " + m + " min y la PC de Depósito no da señales" + (ag ? " desde las " + new Date(ag.latido).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) : "") + ". Que alguien la prenda o la despierte: cuando vuelva, sale sola.", []);
-          else if (!pcMuerta && !ocupada && m >= (hor ? 5 : 20)) add("rojo", it, "La PC no toma la impresión · " + ped(it), "Pedida hace " + m + " min y la PC de Depósito todavía no la tomó.", ["panel"]);
+          if (pausa) break;
+          if (pcMuerta && m >= 2) add("rojo", it, "La PC de la impresora está apagada · " + ped(it), "Pedile a alguien de Depósito que prenda la PC de la impresora (la que está al lado de la térmica). Cuando prenda, " + papel + (papel.startsWith("las") ? " salen solas." : papel.startsWith("el ") ? " sale solo." : " sale sola."), []);
+          else if (!pcMuerta && !ocupada && m >= (hor ? 5 : 20)) add("rojo", it, "La impresora no arranca · " + ped(it), MIRAR, []);
           else imprimiendo = true;
           break;
         case "tomada": case "enviada":
-          if (m >= 3 + Math.ceil((Number(it.etiquetas) || 1) * 8 / 60)) add("rojo", it, "La impresión no termina · " + ped(it), "Hace " + m + " min que la PC la mandó y no avisa que terminó. Fijate la impresora de Depósito.", enWin(it) ? trabada(it) : ["panel"]);
+          if (m >= 3 + Math.ceil((Number(it.etiquetas) || 1) * 8 / 60)) { if (enWin(it)) trabadaEnPC(it); else add("rojo", it, "La impresión no termina · " + ped(it), MIRAR, []); }
           else imprimiendo = true;
           break;
-        case "detenida": { const c = (it.detalle || {}).codigo;
-          add("rojo", it, (c === "sin_papel" ? "Sin rollo de etiquetas" : "Impresora trabada") + " · " + ped(it), (c === "sin_papel" ? "La impresora avisa que no tiene papel." : "La impresión quedó detenida en la PC" + (it.error ? " (" + it.error + ")" : "") + ".") + " Cuando esté lista, tocá Continuar. Si no va a salir, cancelala en la PC" + (it.desde_facturacion || doc ? " y volvé a pedirla desde el pedido." : ": " + quien(it) + " contesta en su celular qué salió y el resto se manda solo."), trabada(it)); break; }
-        case "incierta":   // el remito y el total incierto no llegan (064); los de Facturación se confirman solos al salir
-          if (enWin(it)) { if (m >= 5) add("rojo", it, "La impresión quedó trabada en la PC · " + ped(it), "Windows la tiene en la cola y no se sabe si terminó. Si la impresora está lista: Continuar. Si no va a salir: cancelala en la PC.", trabada(it)); }
-          else if (m >= 15) add("rojo", it, "No se sabe si salieron · " + ped(it), it.desde_facturacion ? "Pediste " + que(it) + " y la PC no pudo confirmar si salieron. Que alguien mire la térmica de Depósito: lo contestan abriendo el pedido en el celular." : quien(it) + " todavía no contestó en su celular si salieron (hace " + m + " min). Preguntale.", ["abrir"]);
+        case "detenida": {
+          const sinPapel = (it.detalle || {}).codigo === "sin_papel";
+          add("rojo", it, (sinPapel ? "Se terminó el rollo de etiquetas" : "La impresora se trabó") + " · " + ped(it),
+            sinPapel ? "Pedile a alguien de Depósito que ponga un rollo nuevo. Cuando esté puesto, tocá el botón verde y sigue imprimiendo."
+                     : "Pedile a alguien de Depósito que mire la impresora (tapa cerrada, rollo bien puesto, sin luz roja). Cuando esté bien, tocá el botón verde.",
+            it.orden ? ["esperar"] : ["continuar", "cancelar_pc"]); break; }
+        case "incierta":
+          if (enWin(it)) { if (m >= 5) trabadaEnPC(it); }
+          else if (m >= 15) { if (it.desde_facturacion) add("rojo", it, "No se sabe si salieron las etiquetas que mandaste · " + ped(it), "Pedile a Rodri que abra ese pedido en su celular y conteste si salieron.", []); else noContesto(it); }
           break;
-        case "impresa":    // solo las de Depósito: las de Facturación se confirman solas (064)
-          if (m >= 15) add("rojo", it, quien(it) + " no contestó si salieron · " + ped(it), "La PC mandó " + que(it) + " hace " + m + " min y todavía no dijo si salieron. Preguntale: lo contesta en su celular.", ["abrir"]);
+        case "impresa": if (m >= 15) noContesto(it); break;
+        case "fallida":
+          if (it.ultima_tira_despues) break;
+          if (doc) add("rojo", it, "No salió " + papel + " · " + ped(it), "Abrí el pedido y volvé a imprimir" + (it.tipo === "remito" ? "lo" : "la") + " como siempre.", ["abrir"]);
+          else if (it.tipo === "reimpresion") { if (m >= 15) add("rojo", it, "No salió la etiqueta repuesta · " + ped(it), "Pedile a " + quien(it) + " que toque «Volver a intentar» en su celular.", []); }
+          else if (it.desde_facturacion || m >= 15) add("rojo", it, "No salieron las etiquetas · " + ped(it), "Tocá el botón verde: se mandan de nuevo las que faltan.", ["reenviar"]);
           break;
-        case "fallida": if (!it.ultima_tira_despues && (doc || it.desde_facturacion || m >= 15)) add("rojo", it, "No se pudo imprimir " + que(it) + " · " + ped(it), (it.error ? it.error + ". " : "La PC no pudo imprimirla. ") + (doc ? "Volvé a imprimirlo desde el pedido." : it.tipo === "reimpresion" ? "En el celular de Depósito está «Volver a intentar»." : "Se puede volver a mandar desde el pedido."), doc || it.tipo === "reimpresion" ? ["abrir"] : ["reenviar"]); break;
-        case "no_salio": if (it.tipo === "tira" && !it.ultima_tira_despues && m >= 15 && m < 120) add("rojo", it, quien(it) + " marcó que no salió · " + ped(it), "Hace " + m + " min marcó que las etiquetas no salieron y no se volvieron a mandar. Podés mandarlas desde acá.", ["reenviar"]); break;
-        case "cancelada": if (!it.ultima_tira_despues && m >= 15 && m < 120) add("rojo", it, "Se canceló en la PC · " + ped(it), it.desde_facturacion ? "Lo que pediste desde acá se canceló en la PC. Si hace falta, volvé a pedirlo desde el pedido." : quien(it) + " tiene que decir en su celular qué etiquetas salieron.", it.desde_facturacion ? ["reenviar"] : ["abrir"]); break;
+        case "no_salio": if (it.tipo === "tira" && !it.ultima_tira_despues && m >= 15 && m < 120) add("rojo", it, "Las etiquetas no salieron · " + ped(it), "Tocá el botón verde: se mandan de nuevo.", ["reenviar"]); break;
+        case "cancelada":
+          if (it.ultima_tira_despues || m < 15 || m >= 120) break;
+          if (it.desde_facturacion) add("rojo", it, "Se canceló lo que mandaste a imprimir · " + ped(it), "Si las etiquetas hacen falta, tocá el botón verde.", ["reenviar"]);
+          else add("rojo", it, "Se canceló una impresión · " + ped(it), "Preguntale a " + quien(it) + ": tiene que decir en su celular qué etiquetas salieron.", []);
+          break;
       }
     }
     const listados = new Set(out.map(x => x.it.id).filter(Boolean));
     for (const h of d.huerfanos || []) {
-      if (h.trabajo && listados.has(h.trabajo)) continue;   // ya figura arriba, con sus botones
-      if ((d.items || []).some(it => it.id === h.trabajo && ["tomada", "enviada", "impresa", "incierta"].includes(it.estado))) continue;   // es lo que se está imprimiendo
-      add("rojo", { id: h.trabajo, pedido_id: h.pedido_id, codigo_corto: h.codigo_corto, cliente: h.cliente }, "Impresión vieja trabada en la PC" + (h.codigo_corto ? " · pedido " + h.codigo_corto : ""), "Quedó en la cola de Windows (" + (h.documento || "") + "). Mientras esté ahí, no sale nada nuevo de ese pedido.", h.trabajo ? (h.orden ? ["esperar"] : ["borrar"]) : ["panel"]);
+      if (h.trabajo && listados.has(h.trabajo)) continue;
+      if ((d.items || []).some(it => it.id === h.trabajo && ["tomada", "enviada", "impresa", "incierta"].includes(it.estado))) continue;
+      add("rojo", { id: h.trabajo, pedido_id: h.pedido_id, codigo_corto: h.codigo_corto, cliente: h.cliente }, "Una impresión vieja traba la impresora" + (h.codigo_corto ? " · pedido " + h.codigo_corto : ""),
+        h.trabajo ? "Tocá «Destrabar». La borra de la PC; no imprime nada." : "Avisale a Pablo: hay algo trabado en la PC de la impresora que no se puede borrar desde acá.", h.trabajo ? (h.orden ? ["esperar"] : ["borrar"]) : []);
     }
-    if (pausa) add("amarillo", {}, "Impresión en pausa" + (d.pausa.quien ? " por " + d.pausa.quien : ""), (d.pausa.motivo || "") + " Mientras siga en pausa no sale nada por la PC de Depósito.", ["panel"]);
-    const pc = pcMuerta && hor ? "la PC de la impresora no da señales" + (ag ? " desde las " + new Date(ag.latido).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) : "") : "";
+    if (pausa) add("amarillo", {}, "La impresión está en pausa", "La pausó " + (d.pausa.quien || "alguien de oficina") + ". Si no sabés por qué, preguntale a Pablo.", []);
+    const pc = pcMuerta && hor ? "la PC de la impresora está apagada" : "";
     const color = out.some(x => x.color === "rojo") ? "rojo" : out.length ? "amarillo" : "verde";
     return { color, items: out, imprimiendo, pc, hor };
   }
@@ -14847,7 +14862,7 @@ var qrcode = function() {
     const b = $("impSem"); if (!b) return;
     const c = clasificar(st.datos), rojos = c.items.filter(x => x.color === "rojo");
     b.hidden = false; b.className = "imp-sem " + c.color;
-    b.textContent = c.color === "rojo" ? "🔴 " + (rojos.length === 1 ? rojos[0].titulo : rojos.length + " problemas con las etiquetas") : c.color === "amarillo" ? "🟡 " + ((c.items[0] || {}).titulo || "Impresora") : st.error ? "⚪ Impresora: sin datos" : "🟢 Etiquetas OK";
+    b.textContent = c.color === "rojo" ? "🔴 " + (rojos.length === 1 ? rojos[0].titulo : rojos.length + " problemas con la impresora") + " · tocá acá" : c.color === "amarillo" ? "🟡 " + ((c.items[0] || {}).titulo || "Impresora") : st.error ? "⚪ Impresora: sin datos" : "🟢 Etiquetas OK";
     b.title = c.color === "rojo" ? "Tocá para ver qué pasa y destrabarlo" : "Impresora de Depósito";
     if (c.color === "rojo" && st.ultColor !== "rojo") { try { b.animate([{ transform: "scale(1)" }, { transform: "scale(1.08)" }, { transform: "scale(1)" }], { duration: 600, iterations: 3 }); } catch (e) {} }
     st.ultColor = c.color;
@@ -14861,17 +14876,21 @@ var qrcode = function() {
       v.addEventListener("click", ev => { const b = ev.target.closest("[data-a]"); if (b) { accion(b.dataset.a, b.dataset.id, b.dataset.p); return; } if (ev.target === v || ev.target.closest("[data-cerrar]")) cerrar(); });
     }
     c = c || clasificar(st.datos);
-    const bt = (a, id, p, txt, cls) => `<button type="button" class="fc-b ${cls || "ok"}" data-a="${a}" data-id="${esc(id || "")}" data-p="${esc(p || "")}"${st.ocupado ? " disabled" : ""}>${txt}</button>`;
+    const armado = (a, id) => st.armado && st.armado.k === a + "|" + id && Date.now() - st.armado.t < 6000;
+    const bt = (a, id, p, txt, cls) => `<button type="button" class="fc-b imp-sem-bt ${cls || "ok"}${armado(a, id) ? " armado" : ""}" data-a="${a}" data-id="${esc(id || "")}" data-p="${esc(p || "")}"${st.ocupado ? " disabled" : ""}>${armado(a, id) ? "¿Seguro? Tocá otra vez" : txt}</button>`;
     const acc = x => x.acciones.map(a => ({
-      autorizar: bt("autorizar", x.it.id, "", "Autorizar: que salga"), continuar: bt("continuar", x.it.id, "", "Ya está lista: continuar"),
-      cancelar_pc: bt("cancelar_pc", x.it.id, "", "No sale: cancelar en la PC", "warn"), borrar: bt("borrar", x.it.id, "", "Borrar de la PC", "warn"),
-      reenviar: bt("reenviar", x.it.id, x.it.pedido_id, "Abrir el pedido y mandar lo que falta"), abrir: x.it.pedido_id ? bt("abrir", x.it.id, x.it.pedido_id, "Abrir el pedido", "ghost") : "",
-      panel: `<a class="fc-b ghost" href="./impresora.html" target="_blank" rel="noopener">Panel Impresora</a>`, esperar: `<span class="imp-sem-m">⏳ Orden enviada a la PC…</span>`,
+      autorizar: bt("autorizar", x.it.id, "", "Sí, que salga"),
+      continuar: bt("continuar", x.it.id, "", "Listo, seguir imprimiendo"),
+      cancelar_pc: bt("cancelar_pc", x.it.id, "", "No va a salir", "ghost"),
+      borrar: bt("borrar", x.it.id, "", "Destrabar"),
+      reenviar: bt("reenviar", x.it.id, x.it.pedido_id, "Mandar las etiquetas que faltan"),
+      abrir: x.it.pedido_id ? bt("abrir", x.it.id, x.it.pedido_id, "Abrir el pedido") : "",
+      esperar: `<span class="imp-sem-m">Ya se le avisó a la PC. Esperá un minuto.</span>`,
     }[a] || "")).join("");
     v.innerHTML = `<div class="imp-sem-caja" role="dialog" aria-modal="true" aria-label="Impresora de Depósito">
-      <div class="imp-sem-h"><b>${c.color === "rojo" ? "🔴 Hay que destrabar la impresión" : c.color === "amarillo" ? "🟡 " + esc((c.items[0] || {}).titulo || "Atención") : "🟢 Etiquetas al día"}</b><button type="button" class="imp-sem-x" data-cerrar aria-label="Cerrar">✕</button></div>
-      ${c.items.length ? c.items.map(x => `<div class="imp-sem-it ${x.color}"><b>${esc(x.titulo)}</b>${x.texto ? `<p>${esc(x.texto)}</p>` : ""}${x.acciones.length ? `<div class="imp-sem-acc">${acc(x)}</div>` : ""}</div>`).join("") : `<p class="imp-sem-m">No hay nada pendiente con las etiquetas${c.pc ? ". Ojo: " + esc(c.pc) + " (si hay que imprimir, que alguien la prenda)" : ""}${st.datos && st.datos.agente ? " · PC " + esc(st.datos.agente.estado_impresora || "") + " · agente " + esc(st.datos.agente.version || "") : ""}.</p>`}
-      <div class="imp-sem-pie"><span class="imp-sem-m">${st.error ? esc(st.error) : st.leido ? "Leído " + new Date(st.leido).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) : ""}</span><button type="button" class="fc-b ghost" data-a="refrescar"${st.leyendo ? " disabled" : ""}>${st.leyendo ? "Actualizando…" : "Actualizar"}</button><a class="fc-b ghost" href="./impresora.html" target="_blank" rel="noopener">Panel completo</a></div></div>`;
+      <div class="imp-sem-h"><b>${c.color === "rojo" ? "🔴 Esto necesita que hagas algo" : c.color === "amarillo" ? "🟡 " + esc((c.items[0] || {}).titulo || "Atención") : "🟢 Etiquetas al día"}</b><button type="button" class="imp-sem-x" data-cerrar aria-label="Cerrar">✕</button></div>
+      ${c.items.length ? c.items.map(x => `<div class="imp-sem-it ${x.color}"><b>${esc(x.titulo)}</b>${x.texto ? `<p class="imp-sem-hacer"><span>Qué hacer:</span> ${esc(x.texto)}</p>` : ""}${x.acciones.length ? `<div class="imp-sem-acc">${acc(x)}</div>` : ""}</div>`).join("") : `<p class="imp-sem-ok">Todo en orden. No tenés que hacer nada.</p>${c.pc ? `<p class="imp-sem-m">Ojo: ${esc(c.pc)}. Si hay que imprimir etiquetas, que alguien la prenda.</p>` : ""}`}
+      <div class="imp-sem-pie"><span class="imp-sem-m">${st.error ? esc(st.error) : st.leido ? "Leído " + new Date(st.leido).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) : ""}</span><button type="button" class="fc-b ghost" data-a="refrescar"${st.leyendo ? " disabled" : ""}>${st.leyendo ? "Actualizando…" : "Actualizar"}</button><button type="button" class="fc-b ghost" data-cerrar>Cerrar</button></div></div>`;
   }
   function cerrar() { st.abierto = false; pintarPanel(); }
   async function leer() {
@@ -14887,13 +14906,18 @@ var qrcode = function() {
     st.timer = setTimeout(() => { if (enUso()) leer(); else programar(); }, ms);
   }
   async function accion(a, id, pid) {
-    if (st.ocupado) return; st.ocupado = true; pintarPanel();
+    if (st.ocupado) return;
+    /* 3 · Lo que cancela o borra: primer toque arma el botón («¿Seguro? Tocá otra vez»), el segundo lo hace. */
+    if ((a === "cancelar_pc" || a === "borrar") && !(st.armado && st.armado.k === a + "|" + id && Date.now() - st.armado.t < 6000)) {
+      st.armado = { k: a + "|" + id, t: Date.now() }; pintarPanel(); setTimeout(() => { if (st.armado && Date.now() - st.armado.t >= 6000) { st.armado = null; pintarPanel(); } }, 6100); return;
+    }
+    st.armado = null; st.ocupado = true; pintarPanel();
     try {
       let r;
       if (a === "refrescar") { await leer(); return; }
-      if (a === "autorizar") { r = await rpc("qr_imp_autorizar", { id, aprobar: true, quien: quien() }); aviso(r.ok ? "Listo: sale por la PC de Depósito" : (r.motivo || "No se pudo"), r.ok ? "ok" : "error"); }
-      if (a === "continuar") { r = await rpc("qr_imp_orden", { id, orden: "reanudar", quien: quien() }); aviso(r.ok ? "Orden enviada a la PC" : (r.motivo || "No se pudo"), r.ok ? "ok" : "error"); }
-      if (a === "cancelar_pc" || a === "borrar") { r = await rpc("qr_imp_orden", { id, orden: "cancelar", quien: quien() }); aviso(r.ok ? "Orden enviada a la PC" : (r.motivo || "No se pudo"), r.ok ? "ok" : "error"); }
+      if (a === "autorizar") { r = await rpc("qr_imp_autorizar", { id, aprobar: true, quien: quien() }); aviso(r.ok ? "Listo: la etiqueta sale por la impresora de Depósito" : (r.motivo || "No se pudo"), r.ok ? "ok" : "error"); }
+      if (a === "continuar") { r = await rpc("qr_imp_orden", { id, orden: "reanudar", quien: quien() }); aviso(r.ok ? "Listo: la impresora sigue en unos segundos" : (r.motivo || "No se pudo"), r.ok ? "ok" : "error"); }
+      if (a === "cancelar_pc" || a === "borrar") { r = await rpc("qr_imp_orden", { id, orden: "cancelar", quien: quien() }); aviso(r.ok ? (a === "borrar" ? "Listo: la impresora se destraba en unos segundos" : "Listo: se cancela. Rodri va a decir en su celular qué salió") : (r.motivo || "No se pudo"), r.ok ? "ok" : "error"); }
       if (a === "abrir" || a === "reenviar") {
         cerrar();
         if (pid && typeof seleccionar === "function") { try { await seleccionar(pid); } catch (e) { aviso("No se pudo abrir el pedido: " + e.message, "error"); return; } }
@@ -14906,6 +14930,7 @@ var qrcode = function() {
   }
   function iniciar() {
     const b = $("impSem"); if (!b) return;
+    { const bi = $("btnImpresora"); if (bi) { bi.removeAttribute("href"); bi.removeAttribute("target"); bi.addEventListener("click", ev => { ev.preventDefault(); st.abierto = true; pintarPanel(); leer(); }); } }
     b.onclick = () => { st.abierto = !st.abierto; pintarPanel(); if (st.abierto && Date.now() - st.leido > 20000) leer(); };
     setInterval(() => { if (st.datos) pintarPill(); }, 30000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - st.leido > MIN) leer(); });
@@ -14919,6 +14944,11 @@ var qrcode = function() {
 <style id="impSemaforoCss">
   #app .topbar > #impSem, #impSem{ display:inline-flex; align-items:center; gap:4px; order:3; font:inherit; font-size:13px; line-height:1.2; cursor:pointer; margin:0 4px; }
   #impSem[hidden]{ display:none; }
+  #app #btnImpresora, #app .topbar #btnImpresora{ display:none !important; }   /* 1 · a prueba de todo: Laura tiene solo el semáforo */
+  .imp-sem-hacer span{ font-weight:900; }
+  .imp-sem-ok{ font-size:18px; font-weight:800; color:#065f46; margin:14px 4px; }
+  #impSemPanel .imp-sem-acc .imp-sem-bt{ font-size:16px; min-height:48px; padding:10px 18px; font-weight:800; }
+  #impSemPanel .imp-sem-bt.armado{ background:#b91c1c !important; color:#fff !important; border-color:#7f1d1d !important; }
   #impSem.imp-sem{ max-width:min(44vw, 520px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:800; border-radius:999px; padding:4px 12px; }
   #impSem.imp-sem.verde{ background:#ecfdf5; color:#065f46; border:1px solid #a7f3d0; }
   #impSem.imp-sem.amarillo{ background:#fffbeb; color:#92400e; border:1px solid #fcd34d; }

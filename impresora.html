@@ -602,12 +602,13 @@
 </head>
 <body>
 <header>
-  <div><h1>🖨️ Impresora de Depósito</h1><p>La térmica 4BARCODE y la PC que la maneja, en vivo: reposiciones por autorizar, impresiones detenidas, trabajos retenidos en Windows, pausa.</p></div>
+  <div><h1>🖨️ Impresora de Depósito</h1><p>Página técnica (para Pablo): cómo está la PC de la impresora, las impresiones de hoy y la pausa. <b>Laura no la necesita</b>: lo que ella tenga que resolver le aparece en el semáforo de Facturación.</p></div>
   <a href="./facturacion.html">← Facturación</a>
 </header>
 <main>
   <div id="qrImpOfHost"></div>
-  <p class="ayuda">Se actualiza solo cada 30 segundos con la pestaña a la vista. <b>Autorizar</b> aprueba la reposición de UNA etiqueta que pidió el armador (sale por la PC de Depósito). <b>Borrar de la PC</b> le ordena a la PC quitar un trabajo viejo retenido en Windows. <b>Pausar</b> frena toda impresión nueva hasta levantarla. Lo que ya está dentro de la impresora sigue su curso: para eso, apagarla.</p>
+  <p class="ayuda">Se actualiza sola cada 30 segundos. <b>Pausar</b> frena toda impresión nueva hasta levantarla (lo que ya está saliendo sigue). <b>Borrar de la PC</b> quita una impresión vieja que quedó trabada. Lo que aparece «para atender» lo resuelve Depósito desde el celular; si pasa mucho tiempo, Laura lo ve en su semáforo.</p>
+  <!-- /* impresion-apb 02/12/2026 */ -->
 </main>
 <script id="qrImpOficinaMod">
 /* ═══════════════════════════════════════════════════════════════════
@@ -652,7 +653,7 @@
     "Invoke-WebRequest \"$b/instalar-agente-impresion.ps1?v=$(Get-Random)\" -OutFile \"$d\\instalar-agente-impresion.ps1\" -UseBasicParsing",
     "powershell -NoProfile -ExecutionPolicy Bypass -File \"$d\\instalar-agente-impresion.ps1\" -Agente \"$d\\agente-impresion.ps1\"",
   ].join("\n");
-  const ESTADO_TXT = { detenida: "Detenida en la impresora", incierta: "No se sabe si salió", impresa: "Impresa, sin confirmar en Depósito", tomada: "Hace más de 15 min que la PC la prepara", enviada: "Hace más de 15 min que está en la impresora" };
+  const ESTADO_TXT = { detenida: "Trabada en la impresora (rollo o tapa)", incierta: "No se sabe si salió (hace más de 15 min)", impresa: "Depósito no contestó si salieron (hace más de 15 min)", tomada: "La PC la prepara hace más de 15 min", enviada: "Lleva más de 15 min imprimiéndose" };
 
   async function leer(forzar) {
     if (!enBase()) return;
@@ -707,7 +708,7 @@
         : ". Se actualiza sola en su próximo latido en reposo (sin impresiones en curso), normalmente en menos de un minuto" + (esp.desde ? "; la versión esperada se fijó el " + ddhm(esp.desde) : "") + ". Si pasan más de 3 minutos sin cambiar, la causa queda en C:\\ProgramData\\MLImpresion\\agente.log de esa PC y se puede correr el instalador (pasos abajo).") : null;
     const nada = !EN_PAGINA && !aut.length && !at.length && !hu.length && !pausa.activa && !st.abierto && !versionMal;
     if (nada) { h.innerHTML = `<div class="qio qio-min"><span>🖨️ Impresora de Depósito: ${esc(pcMal || (ag.estado_impresora || "lista"))} · agente ${esc(ag.version || "?")}</span><button type="button" class="qio-l" id="qioAbrir">Pausar / ver</button></div>`; enganchar(); return; }
-    let html = `<div class="qio"><div class="qio-h"><b>🖨️ Impresora de Depósito</b><span>${esc(pcMal || ("PC " + (ag.agente || "") + " · " + (ag.estado_impresora || "") + " · agente " + (ag.version || "?")))}</span></div>`;
+    let html = `<div class="qio"><div class="qio-h"><b>🖨️ Impresora de Depósito</b><span>${esc(pcMal || ("La PC responde (hace " + ag.segundos + " s) · impresora: " + (ag.estado_impresora || "?") + " · agente " + (ag.version || "?")))}</span></div>`;
     if (versionMal) html += `<div class="qio-sec qio-warn"><h4>⚠️ Versión del agente</h4><p>${esc(versionMal)}</p>
         <details class="qio-det"${ag && ag.segundos <= 90 && !SABE_ACTUALIZARSE(ag.version) ? " open" : ""}><summary>Cómo instalarlo a mano en la PC de Depósito (una vez; desde ahí se actualiza solo)</summary>
         <ol class="qio-ol"><li>En esa PC: Inicio → escribir <b>PowerShell</b> → clic derecho → <b>Ejecutar como administrador</b>.</li>
