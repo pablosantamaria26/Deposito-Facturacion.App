@@ -1180,6 +1180,8 @@ function cadaTantoSiEnUso(fn, ms) { setInterval(() => { if (appEnUso()) fn(); },
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   _ultimaActividad = Date.now();
+  /* consultas-01-12-2026 */ if (Date.now() - (window.__ultimaVuelta || 0) < 60000) return;   // como mucho una recarga por minuto al volver
+  window.__ultimaVuelta = Date.now();
   cargarPedidos();
   if (pedidoActivo) recargarItems(); // ponerse al día con lo que tildó el otro mientras no se miraba
 });
@@ -2154,7 +2156,7 @@ window.onload = async () => {
   initDarkDep();
   await cargarPedidos();
   conectarRealtime();
-  cadaTantoSiEnUso(cargarPedidos, 120000);
+  cadaTantoSiEnUso(cargarPedidos, 600000);   // 01/12/2026: red de seguridad cada 10 min (Realtime avisa al instante)
   // Restaurar pedido activo si se recargó la página
   const activoId = localStorage.getItem("depositoActivePedido");
   if (activoId) {

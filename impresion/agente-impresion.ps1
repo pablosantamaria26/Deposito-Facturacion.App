@@ -39,7 +39,7 @@
 #>
 param([switch]$Prueba, [string]$Html, [string]$Dir, [string]$ArchivoSalida, [int]$Vueltas = 0, [switch]$Impresoras, [string]$Hojas)
 $ErrorActionPreference = "Stop"
-$VERSION = "2026-11-23"
+$VERSION = "2026-12-01"
 if (-not $Dir) { $Dir = Join-Path $env:LOCALAPPDATA "MLImpresion" }
 $TRABAJO = Join-Path $Dir "trabajo"; $DIARIO = Join-Path $Dir "diario"
 New-Item -ItemType Directory -Force -Path $TRABAJO, $DIARIO | Out-Null
@@ -595,6 +595,23 @@ PruebaPedida
 if (-not $script:TOKEN) { Log "Falta el token: correr el instalador."; exit 1 }
 $e0 = EstadoImpresora $imp
 Log "Agente $VERSION en $AGENTE · impresora «$imp» ($($e0.texto)) · hojas: $(if (ElegirImpresoraHojas) { '«' + (ElegirImpresoraHojas) + '»' } else { 'sin configurar (no toma remitos)' }) · registro de Windows: $(if (RegistroActivo) { 'activo' } else { 'APAGADO' })"
+# ── Cada cuánto consulta (01/12/2026) ─────────────────────────────────
+# Horario de trabajo: lunes a viernes de 6:30 a 18 (hora de esta PC, Argentina). Adentro: cada 10 s, y cada 4 s durante 2 min
+# después de imprimir. Afuera NO se apaga: revisa una vez cada 15 min, para que un pedido de impresión hecho fuera de horario no
+# venza (vencen a las 8 h) y oficina siga viendo la PC conectada; y se despierta justo a las 6:30. Antes: cada 10 s de 6 a 21 todos
+# los días (también sábado y domingo) y cada 30 s de noche: era el mayor consumo de Supabase fuera de horario.
+function EnHorario([datetime]$t) {
+  $d = [int]$t.DayOfWeek; $m = $t.Hour * 60 + $t.Minute
+  return ($d -ge 1 -and $d -le 5 -and $m -ge 390 -and $m -lt 1080)
+}
+function EsperaSiguiente([datetime]$ahora, [datetime]$ultimo) {
+  if (($ahora - $ultimo).TotalSeconds -lt 120) { return 4 }
+  if (EnHorario $ahora) { return 10 }
+  # Próximo comienzo de horario (6:30 de un día hábil): no dormir más allá.
+  $inicio = $ahora.Date.AddMinutes(390); if ($inicio -le $ahora) { $inicio = $inicio.AddDays(1) }
+  while (-not (EnHorario $inicio)) { $inicio = $inicio.AddDays(1) }
+  return [int][Math]::Max(5, [Math]::Min(900, [Math]::Ceiling(($inicio - $ahora).TotalSeconds)))
+}
 $ultimoTrabajo = [datetime]::MinValue; $fallasSeguidas = 0; $reconciliado = $false; $pausaAvisada = $false
 while ($true) {
   PruebaPedida
@@ -633,9 +650,8 @@ while ($true) {
     if ($fallasSeguidas -le 3 -or $fallasSeguidas % 30 -eq 0) { Log "Sin conexión con el servidor ($fallasSeguidas): $($_.Exception.Message)" }
   }
   if ($Vueltas -gt 0) { $Vueltas--; if ($Vueltas -eq 0) { break } }
-  $h = (Get-Date).Hour
-  $espera = if (((Get-Date) - $ultimoTrabajo).TotalSeconds -lt 120) { 4 } elseif ($h -ge 21 -or $h -lt 6) { 30 } else { 10 }
-  if ($fallasSeguidas -gt 3) { $espera = [Math]::Min(60, 10 * ($fallasSeguidas - 2)) }
+  $espera = EsperaSiguiente (Get-Date) $ultimoTrabajo
+  if ($fallasSeguidas -gt 3) { $espera = [Math]::Max($espera, [Math]::Min(60, 10 * ($fallasSeguidas - 2))) }   # sin servidor: alarga, nunca acorta
   if ([int](Valor "intervalo_seg" 0) -gt 0) { $espera = [int](Valor "intervalo_seg" 0) }   # solo pruebas
   Start-Sleep -Seconds $espera
 }

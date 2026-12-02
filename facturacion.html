@@ -2628,6 +2628,8 @@ function cadaTantoSiEnUso(fn, ms) { setInterval(() => { if (appEnUso()) fn(); },
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !currentUser) return;
   _ultimaActividad = Date.now();
+  /* consultas-01-12-2026 */ if (Date.now() - (window.__ultimaVuelta || 0) < 60000) return;   // como mucho una recarga por minuto al volver
+  window.__ultimaVuelta = Date.now();
   cargarPedidos();
   actualizarResumenDiario();
 });
@@ -4080,8 +4082,8 @@ function iniciarApp() {
   cargarPedidos(); // renderLista se llama dentro cuando llegan datos
   conectarRealtime();
   actualizarResumenDiario();
-  cadaTantoSiEnUso(cargarPedidos, 120000);
-  cadaTantoSiEnUso(actualizarResumenDiario, 300000); // además se actualiza al facturar
+  cadaTantoSiEnUso(cargarPedidos, 600000);   // 01/12/2026: red de seguridad cada 10 min (Realtime avisa al instante)
+  cadaTantoSiEnUso(actualizarResumenDiario, 900000); // además se actualiza al facturar
   // Refresca "En proceso" cada 30s para mover armando→listo cuando pasan los 2min
   cadaTantoSiEnUso(() => {
     if (document.getElementById("armarView").style.display !== "none") cargarEnProceso();
