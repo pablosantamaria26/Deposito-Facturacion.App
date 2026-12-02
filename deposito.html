@@ -7470,7 +7470,8 @@ var qrcode = function() {
     if (!r.ok) throw new Error((j && (j.message || j.motivo)) || ("error " + r.status));
     return j;
   }
-  const tiraActual = () => { const d = impEstado.pid === (pedido() || {}).id ? impEstado.datos : null; return (d && (d.trabajos || []).find(x => x.tipo !== "prueba")) || null; };
+  /* impresion-ajustes 02/12/2026 */ /* Solo tiras y reposiciones: el remito y la etiqueta de total de Facturación no le preguntan nada a Depósito. */
+  const tiraActual = () => { const d = impEstado.pid === (pedido() || {}).id ? impEstado.datos : null; return (d && (d.trabajos || []).find(x => x.tipo === "tira" || x.tipo === "reimpresion")) || null; };
   async function leerImp() {
     const p = pedido(); if (!p) return;
     const antes = tiraActual();
@@ -7571,6 +7572,9 @@ var qrcode = function() {
       html += caja("duda", tituloDetenida(t), textoDetenida(t),
         t.orden ? `<span class="lq-ord">${esc(ordenTxt(t))}</span>${bVer}`
           : `<button type="button" class="lq-b prim" id="lqImpCont">${detDe(t).codigo === "sin_papel" ? "Ya puse rollo: continuar" : "Ya está lista: continuar"}</button><button type="button" class="lq-b" id="lqImpCancPC">No sigue: cancelar en la PC</button>${bVer}`);
+    } else if (t.estado === "incierta" && (t.orden || enWin.some(w => w.trabajo === t.id))) {
+      html += caja("duda", "⚠️ La impresión quedó en la PC de Depósito", "Windows todavía la tiene en la cola y no se sabe si terminó. " + progreso(t) + " Mirá la térmica: si la impresora está lista, Continuar. Si no va a salir, cancelala en la PC y después contestás qué salió.",
+        t.orden ? '<span class="lq-ord">' + esc(ordenTxt(t)) + '</span>' : '<button type="button" class="lq-b prim lq-grande" id="lqImpCont">Continuar</button><button type="button" class="lq-b lq-grande" id="lqImpCancPC">Cancelar en la PC</button>');
     } else if (t.estado === "impresa" || t.estado === "incierta") {
       const n = (t.codigos || []).length || t.etiquetas || 1, una = n === 1;
       html += caja(t.estado === "impresa" ? "listo" : "duda", (t.estado === "impresa" ? "✅ " : "⚠️ ") + (una ? "¿Salió la etiqueta?" : "¿Salieron las " + n + " etiquetas?"),
@@ -7580,8 +7584,9 @@ var qrcode = function() {
     if (t && t.estado === "fallida") html += caja("mal", "✗ No se pudo imprimir", (t.error || "") + " Tocá «Volver a intentar»: se manda de nuevo.", `<button type="button" class="lq-b prim" id="lqImpReint">Volver a intentar</button><button type="button" class="lq-b" id="lqImpSi">Salió igual</button>`);
     if (!t && huerf.length && !enWin.length) html += caja("info", "ℹ️ La PC de Depósito tiene " + huerf.length + (huerf.length === 1 ? " impresión vieja retenida" : " impresiones viejas retenidas") + " en Windows", "No son de este pedido. Oficina las revisa desde Caja o Admin.", "");
     { const pv = impEstado.pendiente; if (pv && String(pv.pid) === String((pedido() || {}).id) && !impEstado.pidiendo) html += caja("aviso", "⚠️ Se cortó la conexión al pedir la impresión", "No se sabe si llegó a la PC de Depósito. Tocá el botón: se reintenta el MISMO pedido y no sale dos veces.", ""); }
-    { const d0 = t && ["solicitada", "autorizacion", "tomada", "enviada", "detenida", "incierta"].includes(t.estado) ? (t.estado === "tomada" ? t.tomada_at : t.estado === "enviada" ? t.enviada_at : t.solicitada_at) : null;
-      if (d0 && Date.now() - new Date(d0).getTime() > 15 * 60000) html += caja("aviso", "Hace más de 15 minutos que esto no avanza", "Decile a Laura que mire el aviso rojo arriba de su pantalla de Facturación: ahí tiene el botón para destrabarlo.", ""); }
+    { const d0 = t && ["solicitada", "autorizacion", "tomada", "enviada", "detenida", "incierta"].includes(t.estado)
+        ? (t.estado === "solicitada" ? t.autorizada_at || t.solicitada_at : t.estado === "autorizacion" ? t.solicitada_at : t.estado === "tomada" ? t.tomada_at : t.enviada_at || t.tomada_at || t.solicitada_at) : null;
+      if (d0 && Date.now() - new Date(d0).getTime() > 15 * 60000 && Date.now() - new Date(t.solicitada_at).getTime() < 12 * 3600000) html += caja("aviso", "Hace más de 15 minutos que esto no avanza", "Decile a Laura que mire el aviso rojo arriba de su pantalla de Facturación: ahí tiene el botón para destrabarlo.", ""); }
     if (impEstado.error) html += caja("aviso", impEstado.error, "", "");
     return `<div class="lq-impw${celu ? " celu" : ""}">${html}</div>`;
   }
@@ -7767,12 +7772,26 @@ var qrcode = function() {
     const t = tiraActual(); if (!t) return;
     if (!(await hojaPregunta({ titulo: "¿No salió ninguna etiqueta?", texto: "Se mandan todas de nuevo. Si se terminó el rollo, cambialo antes de seguir.", ok: "No salió ninguna: mandar de nuevo", peligro: true, cancelar: "Volver" }))) return;
     const fue = await confirmarImp(false, null, true);
-    if (fue) await mandarLoQueFalta((t.codigos || []).length || t.etiquetas || 0);
+    if (!fue) return;
+    if (t.tipo === "reimpresion") return reenviarReposicion(t);
+    await mandarLoQueFalta((t.codigos || []).length || t.etiquetas || 0);
   }
+  /* «Listo» solo si de verdad salió un pedido nuevo (pedirImpresion ya avisa si no se pudo). */
   async function mandarLoQueFalta(n) {
+    const antes = (tiraActual() || {}).id;
     try { await leerEstado(true); } catch (x) {}
     await pedirImpresion();
-    aviso("Listo: " + (n === 1 ? "se manda la que falta" : "se mandan las " + n + " que faltan") + ". Si se terminó el rollo, cambialo ahora. Si salen repetidas, tirá las repetidas.");
+    const t = tiraActual();
+    if (t && t.id !== antes && IMP_EN_CURSO.includes(t.estado)) { const k = (t.codigos || []).length || t.etiquetas || n;
+      aviso("Listo: " + (k === 1 ? "se manda la que falta" : "se mandan las " + k + " que faltan") + ". Si se terminó el rollo, cambialo ahora. Si salen repetidas, tirá las repetidas."); }
+  }
+  /* Una reposición que no salió o falló: se manda la MISMA otra vez (queda ligada a la anterior). */
+  async function reenviarReposicion(t) {
+    try {
+      const r = await rpcImp("qr_imp_reimprimir", { op: opNuevo(), anterior: t.id, quien: quien(), motivo: t.estado === "fallida" ? "falló: se manda de nuevo" : "no salió: se manda de nuevo", dispositivo: dispImp() });
+      if (!r.ok) aviso(r.motivo || "No se pudo mandar de nuevo", "error"); else aviso("Listo: la reposición se manda de nuevo. Si se terminó el rollo, cambialo ahora.");
+    } catch (x) { aviso("Sin conexión: no se mandó. Tocá de nuevo cuando haya señal.", "error"); }
+    await leerImp(); pintar();
   }
   async function confirmarImp(salio, codigos, sinPreguntar) {
     const t = tiraActual(); if (!t) return false;
@@ -8026,7 +8045,7 @@ var qrcode = function() {
     on("lqImpReimp", () => reimprimirImp());
     on("lqImpAlg", () => { const t = tiraActual(); if (t) hojaSalieron(t); });
     on("lqImpFaltan", () => { const t = tiraActual(); if (t) hojaUltima(t); });
-    on("lqImpReint", () => pedirImpresion());
+    on("lqImpReint", () => { const t = tiraActual(); return t && t.tipo === "reimpresion" && t.estado === "fallida" ? reenviarReposicion(t) : pedirImpresion(); });
     on("lqImpCont", () => ordenImp("reanudar"));
     on("lqImpCancPC", () => ordenImp("cancelar"));
     on("lqImpVer", () => verificarImp());
