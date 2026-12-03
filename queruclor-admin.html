@@ -2851,14 +2851,15 @@ renderCatKPIs();
       if (Math.abs((viejo.costoNeto || 0) - p.costoNeto) < 0.005 && viejo.uc === p.uc) {
         iguales.push(p); continue;
       }
-      /* 17/11/2026 · Impacto sobre la utilidad (precio ÷ costo con IVA − 1, como la planilla de Pablo). Los precios de
-         venta NO cambian al subir una lista: acá se ve cuánto aprieta o afloja el costo nuevo en cada lista. */
+      /* Impacto sobre la utilidad (precio ÷ costo con IVA − 1, como la planilla de Pablo). Desde el 25/11 el precio de venta
+         acompaña al costo (se conserva el margen real) y desde el 03/12 se redondea al peso. */
       const gen = viejo.precioUnit, perf = viejo.listas && viejo.listas.perfumeria ? viejo.listas.perfumeria.precioUnit : null;
       const u = (precio, costo) => precio > 0 && costo > 0 ? precio / (costo * 1.21) - 1 : null;
       /* 25/11/2026 · el precio acompaña al costo (se conserva el margen real): la utilidad queda igual. */
       const k = viejo.costoNeto > 0 && p.costoNeto > 0 ? p.costoNeto / viejo.costoNeto : 1;
-      const r2c = n => Math.round(n * 100) / 100;
-      const precioNuevo = gen > 0 ? r2c(gen * k) : null, perfNuevo = perf > 0 ? r2c(perf * k) : null;
+      /* precios-al-peso 03/12/2026 */
+      const alPeso = n => Math.ceil(n - 1e-6);   /* al peso, hacia arriba */
+      const precioNuevo = gen > 0 ? (k === 1 ? gen : alPeso(gen * k)) : null, perfNuevo = perf > 0 ? (k === 1 ? perf : alPeso(perf * k)) : null;
       const x = { precioActual: gen, perfActual: perf, precioNuevo, perfNuevo,
         margenReal: gen > 0 && viejo.costoNeto > 0 ? 1 - viejo.costoNeto * 1.21 / gen : null,
         utilAntes: u(gen, viejo.costoNeto), utilDespues: u(precioNuevo, p.costoNeto),
@@ -2912,12 +2913,12 @@ renderCatKPIs();
         const nuevo = cat[p.ean];
         const cambia = viejo.costoNeto > 0 && nuevo.costoNeto > 0 && Math.abs(viejo.costoNeto - nuevo.costoNeto) > 0.005;
         const k = cambia ? nuevo.costoNeto / viejo.costoNeto : 1;
-        nuevo.precioUnit = Math.round(viejo.precioUnit * k * 100) / 100;
+        nuevo.precioUnit = cambia ? Math.ceil(viejo.precioUnit * k - 1e-6) : viejo.precioUnit;   /* 03/12: al peso, hacia arriba */
         nuevo.precioBulto = Math.round(nuevo.precioUnit * (nuevo.uc || 1) * 100) / 100;
         if (viejo.precioFijo) nuevo.precioFijo = true;
         const pf = viejo.listas && viejo.listas.perfumeria;
         if (cambia && pf && pf.precioUnit > 0) {
-          const pu = Math.round(pf.precioUnit * k * 100) / 100;
+          const pu = Math.ceil(pf.precioUnit * k - 1e-6);   /* 03/12: al peso, hacia arriba */
           nuevo.listas = Object.assign({}, viejo.listas, { perfumeria: Object.assign({}, pf, { precioUnit: pu, precioBulto: Math.round(pu * (nuevo.uc || 1) * 100) / 100 }) });
         }
         if (cambia) { nuevo.precioAnterior = viejo.precioUnit; nuevo.precioPorCosto = ahora; }
@@ -5094,7 +5095,7 @@ renderCatKPIs();
       `${dif.iguales.length} sin cambios` +
       (dif.ausentes.length ? ` · <span style="color:#b45309">${dif.ausentes.length} ya no vienen en la lista</span>` : "") +
       (dif.sinCosto && dif.sinCosto.length ? ` · <span style="color:#b45309">${dif.sinCosto.length} vienen sin costo (se conservan, marcados «Sin costo»)</span>` : "") +
-      `<br><b style="color:#166534">Cada artículo conserva su margen real:</b> si el costo cambia, el precio de venta (General y Perfumería) se mueve en la misma proporción; si no cambia, queda igual. ` +
+      `<br><b style="color:#166534">Cada artículo conserva su margen real:</b> si el costo cambia, el precio de venta (General y Perfumería) se mueve en la misma proporción, redondeado al peso hacia arriba; si no cambia, queda igual. ` +
       `Cada fila muestra el precio nuevo` +
       (dif.cambios.filter(c => c.bajoPiso).length ? `; <b style="color:#b91c1c">${dif.cambios.filter(c => c.bajoPiso).length} quedarían por debajo del piso de 11 % sobre costo</b>` : "") + ".";
 
@@ -5149,7 +5150,7 @@ renderCatKPIs();
 
     pintarEstado(publicado ? null : motivo);
     toast(publicado
-      ? `✅ ${n} altas, ${c} costos nuevos (los precios de venta no cambiaron) · ${r.total} productos publicados para todo el sistema`
+      ? `✅ ${n} altas · ${c ? c + (c === 1 ? " costo nuevo: su precio (General y Perfumería) se movió" : " costos nuevos: sus precios (General y Perfumería) se movieron") + " en la misma proporción, redondeado al peso hacia arriba" : "ningún costo cambió: los precios quedan igual"} · ${r.total} productos publicados para todo el sistema`
       : `⚠️ Catálogo guardado acá, pero NO se pudo publicar. Los vendedores siguen con los precios viejos.`);
   };
 
@@ -6438,10 +6439,10 @@ renderCatKPIs();
         f.precioBulto = r2(f.precioUnit * (f.uc || 1));
       } else if (c0 > 0 && f.costoNeto > 0 && Math.abs(f.costoNeto - c0) > 0.005) {
         const k = f.costoNeto / c0;
-        f.precioUnit = r2(f.precioUnit * k);
+        f.precioUnit = Math.ceil(f.precioUnit * k - 1e-6);   /* 03/12: al peso, hacia arriba, igual que una lista */
         f.precioBulto = r2(f.precioUnit * (f.uc || 1));
         const pf = f.listas && f.listas.perfumeria;
-        if (pf && pf.precioUnit > 0) { const pu = r2(pf.precioUnit * k); f.listas = Object.assign({}, f.listas, { perfumeria: Object.assign({}, pf, { precioUnit: pu, precioBulto: r2(pu * (f.uc || 1)) }) }); }
+        if (pf && pf.precioUnit > 0) { const pu = Math.ceil(pf.precioUnit * k - 1e-6); f.listas = Object.assign({}, f.listas, { perfumeria: Object.assign({}, pf, { precioUnit: pu, precioBulto: r2(pu * (f.uc || 1)) }) }); }
       }
       delete f.__precioManual;
       if (f.costoNeto > 0 && f.costoNeto !== c0) f.costoFinalIva = r2(f.costoNeto * 1.21);
