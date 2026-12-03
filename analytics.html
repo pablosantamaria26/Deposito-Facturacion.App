@@ -850,6 +850,35 @@ async function sbGet(table, params = "") {
   });
   return r.ok ? r.json() : [];
 }
+// Meses CERRADOS (terminados hace más de 7 días): su suma de artículos ya no cambia, así que se guarda en el
+// teléfono y no se le vuelve a pedir a Supabase cada vez que se abre Analytics (03/12/2026: un solo iPhone hacía
+// ~100 consultas pesadas por día — 14 meses × varias páginas con join a pedidos). Se renueva sola cada 30 días.
+// Solo se guarda una suma COMPLETA (_completo); el mes en curso y el anterior reciente se piden siempre.
+const MES_GUARDADO = "ml_analytics_mes_v1_";
+async function mesCerradoGuardado(key, fin, pedir) {
+  const cerrado = fin.getTime() < Date.now() - 7 * 864e5;
+  if (cerrado) {
+    try {
+      const g = JSON.parse(localStorage.getItem(MES_GUARDADO + key) || "null");
+      if (g && g._completo && Date.now() - (g._t || 0) < 30 * 864e5) return g;
+    } catch (e) { /* guardado roto: se vuelve a pedir */ }
+  }
+  const s = await pedir();
+  if (cerrado && s && s._completo) {
+    try { localStorage.setItem(MES_GUARDADO + key, JSON.stringify({ ...s, _t: Date.now() })); } catch (e) { /* sin espacio: no pasa nada */ }
+  }
+  return s;
+}
+// Igual que sbGet pero un error devuelve null (no []): así una página que falla no se confunde con «no hay más filas».
+async function sbGetONull(table, params = "") {
+  try {
+    const r = await fetch(`${SB_URL}/rest/v1/${table}?${params}`, {
+      headers: { apikey: SB_ANON, Authorization: `Bearer ${SB_ANON}` },
+      cache: "no-store"
+    });
+    return r.ok ? r.json() : null;
+  } catch (e) { return null; }
+}
 
 // Suma una columna numérica paginando de a 1000 filas hasta agotar todos los registros.
 // Funciona siempre sin depender de PostgREST aggregates (que Supabase hosted no habilita).
@@ -886,15 +915,19 @@ async function sbSumAllMulti(table, columns, params, pageSize = 1000, embed = ""
   if (derived) Object.keys(derived).forEach(k => { totals[k] = 0; });
   const select = embed ? `${columns.join(",")},${embed}` : columns.join(",");
   let offset = 0;
+  // _completo = la suma llegó hasta la última página. Si una página falla (red, Supabase lento) la suma
+  // es PARCIAL: no se guarda en el teléfono (03/12/2026).
+  totals._completo = false;
   while (true) {
-    const rows = await sbGet(table, `${params}&select=${select}&order=id&limit=${pageSize}&offset=${offset}`);
-    if (!Array.isArray(rows) || rows.length === 0) break;
+    const rows = await sbGetONull(table, `${params}&select=${select}&order=id&limit=${pageSize}&offset=${offset}`);
+    if (!Array.isArray(rows)) break;
+    if (rows.length === 0) { totals._completo = true; break; }
     totals._count += rows.length;
     rows.forEach(r => {
       columns.forEach(c => { totals[c] += Number(r[c]) || 0; });
       if (derived) for (const k in derived) totals[k] += Number(derived[k](r)) || 0;
     });
-    if (rows.length < pageSize) break;
+    if (rows.length < pageSize) { totals._completo = true; break; }
     offset += pageSize;
   }
   return totals;
@@ -1980,15 +2013,17 @@ async function loadHistorialMensual() {
     prevCorte
       ? sbSumAllMulti("items_pedido", ["cantidad","es_faltante"], itemsDelPeriodo(prevInicio, prevCorte), 1000, ITEMS_EMBED)
       : Promise.resolve({ cantidad: 0, es_faltante: 0 }),
-    ...monthKeys.map(({start, end}) =>
-      sbSumAllMulti("items_pedido", ["cantidad","es_faltante"], itemsDelPeriodo(start, end), 1000, ITEMS_EMBED, UDS_FALTANTE)
-    )
+    ...monthKeys.map(({key, start, end}) => mesCerradoGuardado(key, end,
+      () => sbSumAllMulti("items_pedido", ["cantidad","es_faltante"], itemsDelPeriodo(start, end), 1000, ITEMS_EMBED, UDS_FALTANTE)
+    ))
   ];
 
   const _allResults     = await Promise.all(_allPromises);
   const pedidos         = _allResults[0];
   const artPrevPunto    = _allResults[1].cantidad;      // ya es número
   const monthSums       = _allResults.slice(2);         // { _count, cantidad, es_faltante } por mes, alineado con monthKeys
+  if (monthSums.some(s => s && s._completo === false))
+    toast("Algunos meses no terminaron de cargar: los artículos pueden salir de menos. Volvé a abrir en un rato.");
   const artMonthTotals  = monthSums.map(s => s.cantidad);
   const faltMonthTotals = monthSums.map(s => s.es_faltante);
   const udsFaltMonthTotals = monthSums.map(s => s.uds_faltante || 0);
