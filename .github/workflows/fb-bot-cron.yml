@@ -1,9 +1,8 @@
 name: Mercado Limpio - Facebook bot
 
+# Desde el 04/12/2026 el catalogo ya no tiene horario propio: lo publica el disparo diario
+# (fb-queruclor-diario.yml), que alterna un dia Queruclor y un dia catalogo. Este queda solo manual.
 on:
-  schedule:
-    # Lunes, miercoles y viernes a las 10:00 hora Argentina (UTC-3 todo el ano)
-    - cron: "0 13 * * 1,3,5"
   workflow_dispatch: {}
 
 jobs:
