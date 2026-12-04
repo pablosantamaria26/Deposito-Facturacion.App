@@ -1,0 +1,37 @@
+name: Mercado Limpio - Facebook Queruclor diario
+
+# Una publicacion educativa por dia de la linea Queruclor (calendario en fb-queruclor/calendario.json).
+# GitHub atrasa los "schedule" varias horas: por eso hay varios intentos. El primero que corre publica;
+# el Worker recuerda la fecha y los demas intentos del mismo dia no publican de nuevo.
+on:
+  schedule:
+    - cron: "0 12 * * *"    # 09:00 ART
+    - cron: "0 13 * * *"    # 10:00 ART
+    - cron: "30 14 * * *"   # 11:30 ART
+    - cron: "0 17 * * *"    # 14:00 ART
+    - cron: "0 20 * * *"    # 17:00 ART
+  workflow_dispatch:
+    inputs:
+      probar:
+        description: "Solo mostrar que se publicaria (no publica)"
+        type: boolean
+        default: true
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publicar la entrada del dia
+        env:
+          FB_BOT_KEY: ${{ secrets.FB_BOT_KEY }}
+          PROBAR: ${{ github.event_name == 'workflow_dispatch' && inputs.probar && '1' || '0' }}
+        run: |
+          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST -H "x-bot-key: $FB_BOT_KEY" \
+            "https://mercadolimpio-fb-bot.santamariapablodaniel.workers.dev/queruclor/run?probar=$PROBAR")
+          BODY=$(echo "$RESPONSE" | head -n -1)
+          CODE=$(echo "$RESPONSE" | tail -n 1)
+          echo "$BODY"
+          if [ "$CODE" != "200" ]; then
+            echo "El bot devolvio un error (HTTP $CODE)"
+            exit 1
+          fi
