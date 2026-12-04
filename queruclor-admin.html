@@ -6913,7 +6913,7 @@ renderCatKPIs();
     const q = filtro.trim().toLowerCase();
     const items = CATALOGO.map((p, i) => ({ r: fila(p), i }))
       .filter(x => x.r)
-      .filter(x => !q || (x.r.p.nombre + " " + x.r.p.marca).toLowerCase().includes(q))
+      .filter(x => !q || (window.qrBuscaArt ? qrBuscaArt(x.r.p, q) : (x.r.p.nombre + " " + x.r.p.marca).toLowerCase().includes(q)))   /* buscador-aromas */
       .filter(x => !soloVencen || (diasA(x.r.vto) !== null && diasA(x.r.vto) <= 30))
       .filter(x => verHab === "todos" || (verHab === "si") === habDe(x.r.p));
     if (soloVencen) items.sort((a, b) => diasA(a.r.vto) - diasA(b.r.vto));
@@ -7242,6 +7242,45 @@ renderCatKPIs();
     return { f, m: real ? real.m : objetivo, real, objetivo, propio: typeof f.margenOverride === "number", dias: D.diasA(f.fechaVto || ""), vto: f.fechaVto || "" };
   }
 
+    /* buscador-aromas 04/12/2026 */
+    /* Texto donde se busca: nombre, marca, código y, en las familias, cada aroma con su código. Sin tildes y por palabras. */
+    const vtNorm = t => String(t == null ? "" : t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const vtAromasDe = p => p && p.tipo === "familia" ? (p._todas || p.variantes || []) : [];
+    const vtPalabras = q => vtNorm(q).split(/\s+/).filter(Boolean);
+    window.qrBuscaArt = (p, q) => {
+      const ps = vtPalabras(q); if (!ps.length) return true;
+      const t = vtNorm([p.nombre, p.marca, p.ean, p.cat].concat(vtAromasDe(p).map(v => v.nombre + " " + v.ean)).join(" "));
+      return ps.every(w => t.includes(w));
+    };
+    let vtQ = "";
+    const vtHabEan = ean => (window.QRVendedor && window.Catalogo && Catalogo.buscar) ? QRVendedor.vendible(Catalogo.buscar(String(ean)), String(ean)) : true;
+    /* Los aromas que coinciden con lo buscado, con su estado y el botón para pausar/activar SOLO ese aroma. */
+    function vtChipsAromas(p) {
+      const ps = vtPalabras(vtQ); if (!ps.length) return "";
+      const vs = vtAromasDe(p).filter(v => { const t = vtNorm(v.nombre + " " + v.ean); return ps.some(w => t.includes(w)); });
+      if (!vs.length) return "";
+      const i = CATALOGO.indexOf(p);
+      return '<div class="vt-aromas">' + vs.map(v => { const on = vtHabEan(v.ean);
+        return `<button type="button" class="vt-ar ${on ? "on" : "off"}" onclick="vtAroma(${i}, '${esc(v.ean)}')"
+          title="${on ? "A la venta. Tocá para pausar SOLO este aroma" : "Pausado: los vendedores no lo ven. Tocá para volver a venderlo"}">
+          <span class="vt-ar-txt"><b>${esc(v.nombre)}</b> · ${on ? "a la venta" : "pausado"}</span><span class="vt-ar-acc">${on ? "Pausar" : "Activar"}</span></button>`; }).join("") + "</div>";
+    }
+    window.vtAroma = (i, ean) => {
+      if (i < 0 || !window.aaHabAroma) return;
+      aaHabAroma(i, ean);
+      renderCatTabla(); renderCatKPIs();
+    };
+    if (!document.getElementById("vtAromasCss")) {
+      const st = document.createElement("style"); st.id = "vtAromasCss";
+      st.textContent = ".vt-aromas{ display:flex; flex-wrap:wrap; gap:6px; margin-top:6px }" +
+        ".vt-ar{ display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:#fff; color:var(--ink2,#334155); font:inherit; font-size:12px; padding:5px 6px 5px 10px; border-radius:99px; cursor:pointer; min-height:32px; text-align:left }" +
+        ".vt-ar.on{ background:var(--good-soft,#ecfdf5); border-color:#86efac; color:var(--good,#166534) }" +
+        ".vt-ar.off{ background:#f1f5f9; border-color:#cbd5e1; color:#475569 }" +
+        ".vt-ar-txt{ min-width:0 }" +
+        ".vt-ar-acc{ flex:none; font-weight:800; font-size:11px; padding:3px 8px; border-radius:99px; background:#fff; border:1px solid currentColor }" +
+        ".vt-ar:focus-visible{ outline:2px solid #2563eb; outline-offset:2px }";
+      document.head.appendChild(st);
+    }
   /* ── Fila ──────────────────────────────────────────────────────── */
   function fila(p) {
     const key = getKey(p), eans = getEans(p), d = datosDe(p);
@@ -7271,7 +7310,7 @@ renderCatKPIs();
     }
     return `<tr class="vt-fila ${activo ? "" : "vt-inactivo"}" data-key="${esc(key)}" onclick="vtFicha('${esc(key)}', event)" title="Abrir la ficha">
       <td><img class="tbl-img" src="${img}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"></td>
-      <td><div class="vt-nom">${esc(p.nombre)}</div><div class="vt-marca">${esc(p.marca)} · <span class="vt-cat">${esc(p.cat.toLowerCase())}</span>${p.tipo === "familia" ? " · " + p.variantes.length + " aromas" : ""}</div></td>
+      <td><div class="vt-nom">${esc(p.nombre)}</div><div class="vt-marca">${esc(p.marca)} · <span class="vt-cat">${esc(p.cat.toLowerCase())}</span>${p.tipo === "familia" ? " · " + p.variantes.length + " aromas" : ""}</div>${vtChipsAromas(p)}</td>
       <td class="vt-num vt-gris" title="Sin IVA: ${pesos(costo)} (columna P)">${pesos(costo * 1.21)}</td>
       <td class="vt-num vt-fuerte">${pesos(pu)}</td>
       <td class="vt-num vt-gris">${pesos(pu * p.uc)}<small class="vt-sub">${p.uc} u. por caja</small></td>
@@ -7461,7 +7500,8 @@ renderCatKPIs();
     window.renderCatTabla = function () {
       const q = ($("cat-search").value || "").toLowerCase();
       let items = catFiltro !== "TODAS" ? CATALOGO.filter(p => p.cat === catFiltro) : CATALOGO;
-      if (q) items = items.filter(p => (p.nombre + " " + (p.marca || "")).toLowerCase().includes(q));
+      vtQ = q;   /* buscador-aromas: por nombre, marca, código y aromas */
+      if (q.trim()) items = items.filter(p => qrBuscaArt(p, q));
       if (!ordenCat || CATALOGO.some(p => !ordenCat.has(getKey(p)))) rankear();
       items = items.filter(pasa).sort((a, b) => ordenCat.get(getKey(a)) - ordenCat.get(getKey(b)));
       visibles = items;

@@ -1,6 +1,6 @@
 // === Service Worker v95 — Pedidos ML (App-Pedidos-ML) ===
 
-const CACHE_NAME = "pedidos-ml-v158";
+const CACHE_NAME = "pedidos-ml-v159";
 const OFFLINE_URLS = [
   "./",
   "./index.html",
