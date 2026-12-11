@@ -6931,7 +6931,7 @@ var qrcode = function() {
     const p = pedido(); if (!p) return null;
     if (!forzar && st.estado && st.pid === p.id && Date.now() - st.t < 1200) return st.estado;
     const otroPedido = st.pid !== p.id;
-    try { st.estado = QRSrv.rpc("qr_prep_estado", { p_pedido: String(p.id) }); st.pid = p.id; st.t = Date.now(); st.error = null; if (otroPedido) { st.lote = null; leerLotes(); } }
+    try { st.estado = QRSrv.rpc("qr_prep_estado", { p_pedido: String(p.id) }); st.pid = p.id; st.t = Date.now(); st.error = null; if (otroPedido) { st.lote = null; st.surtida = null; st.ultimo = null; st.dudosa = null; st.avisoPack = null; leerLotes(); } }   /* 11/12/2026 · pack elegido solo: otro pedido, de cero */
     catch (e) { st.error = "Sin conexión con el servidor: no se puede leer la preparación."; }
     return st.estado;
   }
@@ -6986,6 +6986,30 @@ var qrcode = function() {
     codigo = String(codigo || "").trim();
     if (!codigo) return;
     if (!quien()) { st.ultimo = { ok: false, texto: "Primero poné tu nombre (arriba): la caja queda registrada a nombre de quien la prepara." }; return pintar(); }
+    /* 11/12/2026 · pack elegido solo: envase (o caja entera) de un artículo que en este pedido va en un pack / caja surtida, sin haber elegido el bulto →
+       la app elige sola el pack pendiente de ese artículo. Envase: la lectura sigue, ya dentro del pack. Caja entera: se explica. */
+    if (!st.surtida && !confirmada && !eleccion && st.estado) {
+      const art = artPorCodigo(codigo), c = art ? packPara(art.ean) : null;
+      if (c) {
+        st.surtida = c.n;
+        const que = /^P\|/.test(String(c.clave)) ? "el pack " : "la caja surtida ";
+        if (art.tipo === "caja") {
+          ultimaLectura = { codigo, t: Date.now() };
+          st.ultimo = { ok: false, leido: codigo, texto: "Ese es el código de la CAJA entera de " + (infoArt(art.ean).nombre || art.ean) + ". En este pedido no va una caja entera: va " + que + c.etiqueta + " con envases sueltos, y la app ya lo eligió. Leé ahora el código de cada ENVASE (" + art.ean + "), uno por uno." };
+          st.desplazar = true; return pintar();
+        }
+        st.avisoPack = "Elegido solo " + que + c.etiqueta + ". ";
+      }
+    }
+    /* 11/12/2026 · pack elegido solo: al revés: estando en un pack / caja surtida que NO lleva ese artículo, el código de una CAJA entera que en este
+       pedido va cerrada → la app sale del bulto sola y la lectura sigue como caja cerrada. */
+    if (st.surtida && !confirmada && !eleccion && st.estado) {
+      const art = artPorCodigo(codigo), e = st.estado, act = art && (e.cajas || []).find(x => x.n === st.surtida);
+      if (art && art.tipo === "caja" && act && !llevaC(act, art.ean) && (e.cajas || []).some(x => pendienteC(x) && x.tipo === "cerrada" && String(x.ean) === art.ean)) {
+        st.avisoPack = "Caja cerrada: la app salió de " + (/^P\|/.test(String(act.clave)) ? "el pack " : "la caja surtida ") + act.etiqueta + ". ";
+        st.surtida = null;
+      }
+    }
     /* Lectura doble accidental: el mismo código de caja dos veces seguidas en
        menos de 2,5 s. Todas las cajas de un producto traen el MISMO código
        del fabricante: el sistema no puede saber si es otra caja o la misma
@@ -7185,8 +7209,44 @@ var qrcode = function() {
       ? "Hay una lectura anterior sin confirmar y no hay conexión: esta caja NO se registró. No pegues etiqueta; se reintenta sola."
       : "Sin respuesta del servidor: esta lectura NO está confirmada. No pegues etiqueta todavía; se reintenta sola con la misma identidad." };
     else st.ultimo = resultado(r, args);
+    if (r && r.ok && st.avisoPack) { st.ultimo.texto = st.avisoPack + (st.ultimo.texto || ""); st.avisoPack = null; }   /* 11/12/2026 · pack elegido solo */
+    else if (r && !r.pendiente) st.avisoPack = null;
     if (r && r.ok && r.completa && st.surtida) st.surtida = null;
+    /* 11/12/2026 · pack elegido solo: un envase (o la caja entera) de un artículo que en este pedido va en un pack / caja surtida, leído sin haber
+       elegido el bulto → la app elige sola el pack pendiente de ese artículo; si fue un envase, repite la lectura ahí. */
+    if (r && !r.ok && !r.pendiente && !args.surtida && (r.motivo === "unidad" || r.motivo === "ajeno")) {
+      const op = ((r.estado && r.estado.ops) || []).find(x => x.op === args.op), c = op && op.ean ? packPara(op.ean) : null;
+      if (c) {
+        st.surtida = c.n;
+        const pack = /^P\|/.test(String(c.clave)), que = pack ? "el pack " : "la caja surtida ";
+        if (r.motivo === "unidad") {
+          const otra = Object.assign({}, args, { op: nuevaOp(), surtida: c.n });
+          st.esperaPorOp[otra.op] = esperadoAhora();
+          await procesarLecturaAsync(otra);
+          if (st.ultimo && st.ultimo.ok) st.ultimo.texto = "Elegido solo " + que + c.etiqueta + ". " + (st.ultimo.texto || "");
+          return;
+        }
+        const inf = infoArt(op.ean);
+        st.ultimo = { ok: false, leido: args.codigo, texto: "Ese es el código de la CAJA entera de " + (inf.nombre || op.ean) + ". En este pedido no va una caja entera: va " + que + c.etiqueta + " con envases sueltos, y la app ya lo eligió. Leé ahora el código de cada ENVASE (" + op.ean + "), uno por uno." };
+      }
+    }
     st.desplazar = true;
+  }
+  /* 11/12/2026 · pack elegido solo: el pack / caja surtida pendiente que lleva ese envase (el empezado primero; si no, el de menor número).
+     Con dos surtidas DISTINTAS que lleven el mismo envase no se adivina: el armador elige. */
+  function artPorCodigo(codigo) {
+    const k = String(codigo || "").trim(); if (!k) return null;
+    if (CAT[k]) return { ean: k, tipo: "unidad" };
+    for (const ean in CAT) if (String(CAT[ean].dun || "") === k) return { ean, tipo: "caja" };
+    return null;
+  }
+  /* ¿Ese bulto (pack / caja surtida) lleva este artículo? Mismo criterio que el servidor: detalle por caja si lo hay; si no, el renglón. */
+  const llevaC = (c, ean) => (c.contenido_estado === "por_caja" && (c.contenido || []).length ? c.contenido : ((c.contenido_pedido || {}).pedido || [])).some(u => String(u.ean) === String(ean));
+  function packPara(ean) {
+    const e = st.estado; if (!e || !ean || !puedeLeer(e)) return null;
+    const cand = (e.cajas || []).filter(c => pendienteC(c) && c.tipo !== "cerrada" && llevaC(c, ean));
+    if (!cand.length || new Set(cand.map(c => String(c.clave))).size > 1) return null;
+    return cand.slice().sort((a, b) => ((b.prep_comp || []).length - (a.prep_comp || []).length) || a.n - b.n)[0];
   }
   /* Encola la lectura: primera respuesta visible YA; la del servidor, cuando llegue (sin congelar). */
   function encolarLectura(args) {
@@ -7271,7 +7331,8 @@ var qrcode = function() {
       <div class="lq-g-q">Próxima: ${pack ? (inf.uc && inf.uc === 2 * tot ? "media caja" : "pack") : "caja surtida"} <b>${esc(c.etiqueta)}</b></div>
       <div class="lq-g-n">${esc(pack ? (inf.nombre || a.nombre) : a.nombre)}</div>
       <div class="lq-g-m">${tot ? tot + " envases · " : ""}${filas.map(f => f.n + " " + esc(f.nombre)).join(" + ")}</div>
-      <button type="button" class="lq-b prim lq-full" data-surtida="${c.n}">Armar ${esc(c.etiqueta)} · leer los envases</button></div>`;
+      <button type="button" class="lq-b prim lq-full" data-surtida="${c.n}">Armar ${esc(c.etiqueta)} · leer los envases</button>
+      <div class="lq-g-c">O leé directo el código de un envase: la app elige este bulto sola.</div></div>`;   /* 11/12/2026 · pack elegido solo */
   }
   function htmlEnCurso() {
     const n = st.enCurso.length; if (!n) return "";
@@ -7282,7 +7343,10 @@ var qrcode = function() {
     if (!e || st.surtida || !puedeLeer(e)) return;
     const b = e.bloque || {}; if (b.tomado_por && !Bloques.mismoNombre(b.tomado_por, quien())) return;
     const c = e.cajas.find(x => pendienteC(x) && (x.prep_comp || []).length);
-    if (c) st.surtida = c.n;
+    if (c) { st.surtida = c.n; return; }
+    /* 11/12/2026 · pack elegido solo: todo lo pendiente son packs del mismo artículo → directo a armar el primero (sin cajas cerradas de por medio) */
+    const pend = e.cajas.filter(pendienteC);
+    if (pend.length && pend.every(x => /^P\|/.test(String(x.clave)) && String(x.clave) === String(pend[0].clave))) st.surtida = pend.slice().sort((a, b) => a.n - b.n)[0].n;
   }
   /* Decisiones (lectura doble, código ambiguo, vencimiento) en un modal propio en el celular. */
   function moverDecision() {
