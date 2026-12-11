@@ -8500,6 +8500,7 @@ renderCatKPIs();
           <i>${o.tipo === "volumen" ? "desde " + (o.minBultos || 0) + " cajas" : "sin mínimo"} ·
              ${o.inicio ? "desde " + fechaCorta(o.inicio) : "desde hoy"}${o.fin ? " hasta " + fechaCorta(o.fin) : " · sin vencimiento"}</i></div>
         <span class="af-chip ${cls}">${txt}</span>
+        ${cls === "mal" ? '<button type="button" class="af-btn" onclick="afReactivar(' + k + ')">Reactivar</button>' : ""}
         <button type="button" class="af-btn" onclick="afOferta('pausar', ${k})">${o.activa ? "Pausar" : "Activar"}</button>
         <button type="button" class="af-btn peligro" onclick="afOferta('borrar', ${k})">Eliminar</button>
       </div>`;
@@ -8603,6 +8604,14 @@ renderCatKPIs();
     if (window.aaAnotar && o) aaAnotar([{ ean: aaDatos.eanRef(p), campo: "oferta " + (o.ribbon || o.pct + "%"),
       antes: o.activa ? "activa" : "pausada", despues: que === "pausar" ? (o.activa ? "pausada" : "activa") : "eliminada" }]);
   });
+  /* reactivar-ofertas 11/12/2026: desde la ficha, a Ofertas con el renglón de esa oferta abierto. */
+  window.afReactivar = k => {
+    const o = ofertas[k];
+    if (!o || !puedoSalir()) return;
+    cerrar();
+    goTab("ofertas");
+    setTimeout(() => { if (window.qrOfReactAbrir) qrOfReactAbrir(o.id); }, 200);
+  };
   window.afNuevaOferta = () => {
     if (!puedoSalir()) return;
     const p = CATALOGO[idx()];
@@ -15629,6 +15638,193 @@ renderCatKPIs();
   window.addEventListener("focus", () => traerDelOtro(true));
 
   window.qrOfSync = { listaVendedor, opciones, sincronizar, pintarSelector, traerDelOtro };
+})();
+
+</script>
+<script id="qrAdminOfertasReactivar">
+/* ═══════════════════════════════════════════════════════════════════
+   ADMIN · REACTIVAR OFERTAS VENCIDAS (11/12/2026)
+
+   Lo inserta produccion/admin-ofertas-reactivar-parche.js (no editar en queruclor-admin.html).
+
+   Pedido de Pablo (11/12/2026): «un botón que me permita reactivar ofertas que ya vencieron. Es re importante».
+   Hasta hoy una oferta vencida seguía en la tabla como «✅ Activa» con solo «Pausar» y «Eliminar»: no había forma de
+   extenderla; había que borrarla y crearla de nuevo. El 11/12 había 7 vencidas de 8.
+
+   · En la tabla, una oferta vencida muestra «Reactivar» en lugar de «Pausar/Activar». Al tocarlo se abre debajo un
+     renglón con la fecha de fin propuesta (hoy + lo que duró la oferta, 7 días si no se sabe), «Sin vencimiento»,
+     «Confirmar» y «Cancelar».
+   · Arriba de la tabla, si hay vencidas: «N vencidas · Reactivar todas hasta [fecha]» (pide confirmación).
+   · Reactivar = la MISMA oferta (mismo id, % y mínimo), con inicio hoy, fin nuevo y activa; guarda en `historial`
+     lo que tenía antes y `reactivada` con la fecha. Se sincroniza antes (PC ↔ iPhone, como crear/pausar) y se
+     publica enseguida; si la publicación falla, se vuelve atrás y la oferta sigue vencida (nunca «reactivada» solo acá).
+   · Desde la ficha del artículo, el chip «Vencida» tiene al lado «Reactivar»: lleva a Ofertas con el renglón abierto.
+   · «Vencida» = fin anterior a hoy, tomando el día más adelantado entre la hora local y la UTC: los vendedores y el
+     servidor comparan en UTC, así que desde las 21:00 de Argentina la oferta ya no corre para ellos.
+   ═══════════════════════════════════════════════════════════════════ */
+(function () {
+  "use strict";
+  if (window.qrOfReact) return;
+  const K = "qofertas";
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const aviso = (t, ms) => { if (typeof window.toast === "function") toast(t, ms || 4200); };
+  const dosD = n => String(n).padStart(2, "0");
+  const isoLocal = d => d.getFullYear() + "-" + dosD(d.getMonth() + 1) + "-" + dosD(d.getDate());
+  const hoyLocal = () => isoLocal(new Date());
+  /* El día que rige para los vendedores: el más adelantado entre local y UTC (desde las 21:00 ya es «mañana» en UTC). */
+  const hoyRige = () => { const l = hoyLocal(), u = new Date().toISOString().slice(0, 10); return l > u ? l : u; };
+  const fmtF = iso => iso ? String(iso).split("-").reverse().join("/") : "";
+  const sumarDias = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return isoLocal(d); };
+  const diasEntre = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000);
+  const vencida = o => !!(o && o.fin && o.fin < hoyRige());
+  const finSugerido = o => { const d = (o && o.inicio && o.fin) ? diasEntre(o.inicio, o.fin) : 0; return sumarDias(hoyLocal(), d >= 1 && d <= 60 ? d : 7); };
+  const nombreDe = o => (o.ribbon || o.pct + "% OFF") + " de " + o.nombre;
+
+  let abierta = null;      // id de la oferta con el renglón de reactivar abierto
+  let ocupado = false;
+
+  if (!$("qrOfReactCss")) {
+    const st = document.createElement("style"); st.id = "qrOfReactCss";
+    st.textContent =
+      ".of-react-btn{ background:#166534; color:#fff; border:1px solid #166534; padding:5px 10px; font-size:11px; font-weight:800; border-radius:6px; cursor:pointer; font:inherit; font-size:11px; min-height:30px }" +
+      ".of-react-btn:disabled{ opacity:.55; cursor:default }" +
+      ".of-react-btn.sec{ background:#fff; color:#166534 }" +
+      ".of-react-btn:focus-visible, .of-react-todas button:focus-visible{ outline:2px solid #2563eb; outline-offset:2px }" +
+      "#ofertas-tbody .of-nota.react{ color:#475569; font-weight:500 }" +
+      "tr.of-react-fila > td{ background:#f0fdf4; border-top:0; padding:10px 12px }" +
+      /* La tabla se desplaza a lo ancho en el celular: el renglón se queda pegado al borde visible y no más ancho que la pantalla. */
+      ".of-react-form{ display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; font-size:12.5px; color:#166534; position:sticky; left:0; max-width:min(100%, calc(100vw - 64px)) }" +
+      ".of-react-form b{ font-weight:800 }" +
+      ".of-react-form label{ display:inline-flex; align-items:center; gap:6px; font-weight:600 }" +
+      ".of-react-form input[type=date]{ font:inherit; font-size:13px; padding:6px 8px; border:1px solid #86efac; border-radius:6px; background:#fff; color:#0f172a; min-height:36px }" +
+      ".of-react-form button{ min-height:36px; padding:6px 12px }" +
+      ".of-react-todas{ display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:0 0 12px; padding:10px 14px; border-radius:10px; background:#fffbeb; border:1px solid #fcd34d; color:#92400e; font-size:12.5px; line-height:1.5 }" +
+      ".of-react-todas b{ font-weight:800 }" +
+      ".of-react-todas input[type=date]{ font:inherit; font-size:13px; padding:6px 8px; border:1px solid #fcd34d; border-radius:6px; background:#fff; color:#0f172a; min-height:36px }" +
+      ".of-react-todas button{ min-height:36px; padding:6px 12px }" +
+      "@media (max-width:520px){ .of-react-form, .of-react-todas{ font-size:13px } .of-react-form button, .of-react-todas button{ min-height:44px; flex:1 1 auto } .of-react-form input[type=date], .of-react-todas input[type=date]{ min-height:44px; flex:1 1 140px } }";
+    document.head.appendChild(st);
+  }
+
+  /* ── Reactivar (una o varias): sincronizar, cambiar, guardar, publicar; si no se publica, volver atrás ── */
+  async function reactivar(ids, fin) {
+    if (ocupado) return false;
+    fin = String(fin || "").trim();
+    if (fin && !/^\d{4}-\d{2}-\d{2}$/.test(fin)) { aviso("⚠️ La fecha de fin no es válida."); return false; }
+    if (fin && fin < hoyLocal()) { aviso("⚠️ La fecha de fin ya pasó: elegí una fecha desde hoy, o «Sin vencimiento»."); return false; }
+    ocupado = true;
+    document.querySelectorAll(".of-react-btn, .of-react-todas button").forEach(b => { b.disabled = true; });
+    try {
+      if (typeof window.qrOfSincronizar === "function") { try { await qrOfSincronizar(); } catch (e) {} }
+      const antes = JSON.stringify(ofertas), ahora = new Date().toISOString(), hoy = hoyLocal();
+      const hechas = [];
+      ids.forEach(id => {
+        const o = ofertas.find(x => x.id === id);
+        if (!o) return;
+        o.historial = (Array.isArray(o.historial) ? o.historial : []).concat([{ fecha: ahora, accion: "reactivada", inicioAntes: o.inicio || "", finAntes: o.fin || "", activaAntes: !!o.activa }]);
+        o.inicio = hoy; o.fin = fin; o.activa = true; o.reactivada = ahora;
+        hechas.push(o);
+      });
+      if (!hechas.length) { abierta = null; renderOfertas(); aviso("⚠️ Esa oferta ya no está: se cambió desde el otro equipo. La lista quedó al día."); return false; }
+      localStorage.setItem(K, JSON.stringify(ofertas));
+      abierta = null;
+      renderOfertas();
+      try {
+        await Ofertas.publicar();
+      } catch (e) {
+        ofertas = JSON.parse(antes);
+        localStorage.setItem(K, JSON.stringify(ofertas));
+        renderOfertas();
+        aviso("⚠️ No se pudo publicar: " + (hechas.length === 1 ? "la oferta sigue vencida" : "las ofertas siguen vencidas") + ". Revisá la conexión y volvé a intentar.", 6000);
+        return false;
+      }
+      renderOfertas();   /* repinta el cartel «N vigentes · publicado …» */
+      aviso("✅ " + (hechas.length === 1 ? "Reactivada: " + nombreDe(hechas[0]) : hechas.length + " ofertas reactivadas") + (fin ? ", hasta el " + fmtF(fin) : ", sin vencimiento") + ". Los vendedores ya la" + (hechas.length === 1 ? "" : "s") + " ven.", 5500);
+      return true;
+    } finally {
+      ocupado = false;
+      document.querySelectorAll(".of-react-btn, .of-react-todas button").forEach(b => { b.disabled = false; });
+    }
+  }
+
+  window.qrOfReactAbrir = id => {
+    abierta = id;
+    if (typeof window.goTab === "function" && !($("tab-ofertas") && $("tab-ofertas").offsetParent)) try { goTab("ofertas"); } catch (e) {}
+    renderOfertas();
+    const i = document.querySelector("tr.of-react-fila input[type=date]");
+    if (i) { i.scrollIntoView({ block: "center", behavior: "smooth" }); try { i.focus(); } catch (e) {} }
+  };
+  window.qrOfReactCerrar = () => { abierta = null; renderOfertas(); };
+  window.qrOfReactConfirmar = (id, sinFin) => {
+    const i = document.querySelector("tr.of-react-fila input[type=date]");
+    return reactivar([id], sinFin ? "" : (i ? i.value : ""));
+  };
+  window.qrOfReactTodas = () => {
+    const ids = ofertas.filter(vencida).map(o => o.id);
+    if (!ids.length) return;
+    const i = $("ofReactTodasFin"), fin = i ? i.value : "";
+    if (fin && fin < hoyLocal()) { aviso("⚠️ La fecha de fin ya pasó: elegí una fecha desde hoy."); return; }
+    if (!confirm("¿Reactivar las " + ids.length + " ofertas vencidas " + (fin ? "hasta el " + fmtF(fin) : "sin vencimiento") + "?\nQuedan con los mismos descuentos y mínimos, desde hoy.")) return;
+    return reactivar(ids, fin);
+  };
+
+  /* ── La tabla: botón por fila, renglón de reactivar y barra de «todas» ── */
+  function decorar() {
+    const tb = $("ofertas-tbody");
+    if (!tb) return;
+    const n = ofertas.length, hoy = hoyLocal();
+    [...tb.querySelectorAll("tr.of-react-fila")].forEach(tr => tr.remove());
+    [...tb.children].forEach((tr, i) => {
+      const o = ofertas[n - 1 - i], td = tr.firstElementChild;
+      if (!o || !td) return;
+      if (o.reactivada && !vencida(o)) {
+        const h = (o.historial || []).filter(x => x.accion === "reactivada").slice(-1)[0];
+        td.insertAdjacentHTML("beforeend", '<div class="of-nota react">Reactivada el ' + esc(fmtF(String(o.reactivada).slice(0, 10))) + (h && h.finAntes ? " (antes terminaba el " + esc(fmtF(h.finAntes)) + ")" : "") + ".</div>");
+      }
+      if (!vencida(o)) return;
+      if (!o.activa) td.insertAdjacentHTML("beforeend", '<div class="of-nota venc">Pausada y vencida: terminó el ' + esc(fmtF(o.fin)) + ".</div>");
+      const bt = tr.querySelector('button[onclick^="toggleOferta"]');
+      if (bt) {
+        const r = document.createElement("button");
+        r.type = "button"; r.className = "of-react-btn"; r.textContent = "Reactivar";
+        r.title = "Volver a poner esta oferta en marcha, con una fecha de fin nueva";
+        r.setAttribute("onclick", "qrOfReactAbrir(" + JSON.stringify(o.id) + ")");
+        bt.replaceWith(r);
+      }
+      if (abierta === o.id) {
+        const fila = document.createElement("tr"); fila.className = "of-react-fila";
+        const cols = tr.children.length || 7;
+        fila.innerHTML = '<td colspan="' + cols + '"><div class="of-react-form">' +
+          "<b>Reactivar " + esc(nombreDe(o)) + "</b>" +
+          '<label>hasta el <input type="date" id="ofReactFin" min="' + hoy + '" value="' + esc(finSugerido(o)) + '" aria-label="Fecha de fin nueva"></label>' +
+          '<button type="button" class="of-react-btn" onclick="qrOfReactConfirmar(' + JSON.stringify(o.id) + ')">Confirmar</button>' +
+          '<button type="button" class="of-react-btn sec" onclick="qrOfReactConfirmar(' + JSON.stringify(o.id) + ', true)">Sin vencimiento</button>' +
+          '<button type="button" class="of-react-btn sec" onclick="qrOfReactCerrar()">Cancelar</button>' +
+          "</div></td>";
+        tr.insertAdjacentElement("afterend", fila);
+      }
+    });
+    /* Barra de «todas» */
+    const tabla = tb.closest("table");
+    let barra = $("ofReactTodas");
+    const venc = ofertas.filter(vencida);
+    if (!venc.length) { if (barra) barra.remove(); return; }
+    /* Antes del contenedor que se desplaza a lo ancho (.tbl-wrap), no adentro: así en el celular ocupa el ancho de la pantalla. */
+    if (!barra && tabla) { const wrap = tabla.closest(".tbl-wrap") || tabla; barra = document.createElement("div"); barra.id = "ofReactTodas"; barra.className = "of-react-todas"; wrap.parentNode.insertBefore(barra, wrap); }
+    if (!barra) return;
+    const finPrev = ($("ofReactTodasFin") || {}).value || sumarDias(hoy, 7);
+    barra.innerHTML = "<span><b>" + venc.length + (venc.length === 1 ? " oferta vencida" : " ofertas vencidas") + "</b>: los vendedores ya no " + (venc.length === 1 ? "la ven" : "las ven") + ". Reactivá cada una con su botón, o todas juntas</span>" +
+      '<label>hasta el <input type="date" id="ofReactTodasFin" min="' + hoy + '" value="' + esc(finPrev) + '" aria-label="Fecha de fin para todas"></label>' +
+      '<button type="button" class="of-react-btn" onclick="qrOfReactTodas()">Reactivar ' + (venc.length === 1 ? "la vencida" : "las " + venc.length + " vencidas") + "</button>";
+  }
+  const renderOrig = window.renderOfertas;
+  if (typeof renderOrig === "function") {
+    window.renderOfertas = function () { const r = renderOrig.apply(this, arguments); try { decorar(); } catch (e) { console.warn("[ofertas reactivar]", e); } return r; };
+  }
+  if ($("ofertas-tbody") && ofertas.length) try { decorar(); } catch (e) {}
+
+  window.qrOfReact = { reactivar, vencida, finSugerido, hoyRige };
 })();
 
 </script>
