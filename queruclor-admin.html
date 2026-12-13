@@ -1502,6 +1502,24 @@ td[align=right]{text-align:right; font-variant-numeric:tabular-nums}
   button[onclick^="resetStock"], button[onclick^="guardarTodo"]{ display:none !important }
   @media (max-width:600px){ #tab-ofertas .of-buscar, #tab-ofertas #of-producto{ font-size:16px } }
 </style>
+<style id="qrAdminExcCss">
+/* Admin › Control · autorizar excepciones (13/12/2026) */
+.ac-exc{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px }
+.ac-exc-l{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:12.5px; font-weight:700; color:#334155 }
+.ac-exc-como{ min-height:36px; padding:6px 8px; border:1px solid var(--line, #e2e8f0); border-radius:8px; background:#fff; font:inherit; font-size:12.5px; max-width:100% }
+.ac-exc .ac-b{ min-height:36px; display:inline-flex; align-items:center; gap:6px }
+.ac-exc .ac-exc-ok{ background:#16a34a; border-color:#16a34a; color:#fff }
+.ac-exc .ac-exc-ok:disabled{ opacity:.85; cursor:progress }
+.ac-exc .ac-exc-no{ background:#fff; color:#b91c1c; border-color:#fecaca }
+.ac-exc .ac-b:disabled{ cursor:default }
+.ac-spin{ display:inline-block; width:13px; height:13px; border:2px solid rgba(255,255,255,.45); border-top-color:#fff; border-radius:50%; animation:acgiro .7s linear infinite }
+@keyframes acgiro{ to{ transform:rotate(360deg) } }
+@media (prefers-reduced-motion:reduce){ .ac-spin{ animation-duration:2s } }
+.ac-exc-est{ font-size:12.5px; font-weight:700 }
+.ac-exc.ok .ac-exc-est{ color:#15803d } .ac-exc.mal .ac-exc-est{ color:#b91c1c }
+.ac-exc-hecho{ font-size:12.5px; font-weight:700; color:#15803d } .ac-exc-hecho.no{ color:#64748b }
+.ac-msg.ok{ background:#dcfce7; color:#14532d }
+</style>
 </head>
 <body>
 <div class="layout">
@@ -9311,12 +9329,13 @@ renderCatKPIs();
     const abiertos = d.cobros.filter(c => !["conciliado", "anulado"].includes(c.estado));
     const cajas = d.cajas.filter(c => !filtroCaja || c.estado === filtroCaja);
     p.innerHTML = `
-      ${msg ? `<div class="ac-msg">${esc(msg)}</div>` : ""}
+      ${msg ? `<div class="ac-msg ${/^✓/.test(msg) ? "ok" : ""}">${esc(msg)}</div>` : ""}
       <div class="card"><div class="card-hdr"><h3>Avisos abiertos (${d.avisos.length})</h3>
         <p>Incluye los que Caja marcó como leídos. Se cierran solos cuando se corrige la causa. Nadie es acusado: cada aviso dice qué se esperaba y qué se registró.</p></div>
         <div class="card-body">${d.avisos.length ? d.avisos.map(a => `<div class="ac-aviso ${a.prioridad}">
           <div class="ac-h"><b>${esc(a.titulo)}</b><i>${hora(a.actualizada)}${a.leida_caja ? " · Caja lo marcó leído" : ""}${a.estado === "en_seguimiento" ? " · en seguimiento" : ""}</i></div>
           <div class="ac-d"><span>Esperado: ${esc(a.esperado)}</span><span>Registrado: ${esc(a.registrado)}</span><span>Diferencia: ${esc(a.diferencia)}</span><span>Cómo se resuelve: ${esc(a.como_resolver)}</span></div>
+          ${a.tipo === "excepcion_pendiente" && window.acControlExc ? acControlExc((d.exc || []).find(x => "exc|" + x.id === a.id)) : ""}
           ${CIERRA_ADMIN[a.tipo] ? `<div class="ac-acc"><button type="button" class="ac-b" onclick="acCerrarAviso('${esc(a.id)}','${esc(a.tipo)}')">${CIERRA_ADMIN[a.tipo]}</button></div>` : ""}
         </div>`).join("") : `<p class="ac-vacio">No hay avisos abiertos.</p>`}</div></div>
 
@@ -9336,7 +9355,7 @@ renderCatKPIs();
         <div class="card-body">${d.exc.length ? d.exc.map(e => `<div class="ac-fila"><span><b>${esc(e.tipo.replace(/_/g, " "))}</b> · ${esc(e.cliente_nombre || e.cliente_id || "")}
           ${e.importe ? " · " + money(e.importe) : ""} · ${esc(e.motivo)}${e.respaldo ? " · respaldo: " + esc(e.respaldo) : ""} · pidió ${esc(e.solicitante)} · ${hora(e.creada)}
           · <i>${e.estado === "pendiente_autorizacion" ? "pendiente" : esc(e.estado)}</i></span>
-          ${e.estado === "pendiente_autorizacion" ? `<button type="button" class="ac-b" onclick="acAutorizar('${esc(e.id)}')">Autorizar</button>` : ""}</div>`).join("") : `<p class="ac-vacio">No hay pedidos.</p>`}</div></div>
+          ${window.acControlExc ? acControlExc(e) : ""}</div>`).join("") : `<p class="ac-vacio">No hay pedidos.</p>`}</div></div>
 
       <div class="card"><div class="card-hdr"><h3>Rendiciones</h3><p>El efectivo se concilia contra el conteo del bolsín completo (Mercado Limpio + Queruclor).</p></div>
         <div class="card-body"><div class="ac-tabla"><table><thead><tr><th>Fecha</th><th>Repartidor</th><th>Turno</th><th class="n">Efectivo Q.</th><th class="n">Transf.</th><th class="n">Cheques</th><th>Conteo</th></tr></thead><tbody>
@@ -9409,7 +9428,8 @@ renderCatKPIs();
     catch (e) { msg = "No se guardó: " + e.message; }
     pintar();
   };
-  window.acAutorizar = id => { const r = QRSrv.rpc("qr_excepcion_aprobar", { p: { id } }); msg = (r && r.motivo) || "Autorizada."; pintar(); };
+  /* 13/12/2026: autorizar lo hace produccion/admin-excepciones/control-exc.js (en segundo plano); al terminar, se redibuja con el resultado. */
+  window.acControlListo = t => { msg = t || ""; try { if (QRSrv.olvidar) QRSrv.olvidar(); } catch (e) {} pintar(); };
 
   function montar() {
     if ($("tab-control")) return;
@@ -16580,6 +16600,89 @@ renderCatKPIs();
   window.renderVendedores = render;   /* reemplaza la pestaña original (ciclo y pagos de prueba en el navegador) */
   window.VV2 = { render, modelo: () => modelo };
 })();
+</script>
+<script id="qrAdminExc">
+/* Admin › Control · Autorizar una excepción la deja HECHA (13/12/2026, orden de Pablo). Ver produccion/admin-excepciones-parche.js
+   y la migración 070 (qr_excepcion_aprobar).
+   · «Se aplica como»: cobro (efectivo / transferencia / cheque → recibo) o ajuste sin dinero (→ nota de crédito). Viene elegido
+     según el tipo y el motivo del pedido; se puede cambiar.
+   · «Autorizar»: el botón muestra «Autorizando…» con un indicador, la base hace todo en una sola operación (recibo o nota, aviso
+     cerrado, pedido aprobado) y queda «✓ Listo» con lo que se emitió. La pantalla no se congela (fetch, no lectura síncrona).
+   · «Rechazar»: con confirmación; no cambia el saldo. */
+(function () {
+  "use strict";
+  const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const money = n => "$" + (Math.round((Number(n) || 0) * 100) / 100).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const sel = id => '.ac-exc[data-exc="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]';
+  const ELECCION = {};
+  const OPC = [["recibo|efectivo", "Cobro en efectivo → recibo"], ["recibo|transferencia", "Cobro por transferencia → recibo"],
+    ["recibo|cheque", "Cobro con cheque → recibo"], ["nota", "Ajuste sin dinero → nota de crédito"]];
+  const TRF = /transf|banco|dep[oó]sit|mercado ?pago|cvu|cbu/, CHQ = /cheque|echeq/, COBRO = /cobr|pag[oóa]|efectivo|abon|cancel[oó]|entreg[oó] (la )?plata/;
+  function sugerida(e) {
+    const t = ((e.motivo || "") + " " + (e.respaldo || "")).toLowerCase();
+    if (e.tipo === "pago_bancario_directo") return "recibo|transferencia";
+    if (TRF.test(t)) return "recibo|transferencia";
+    if (CHQ.test(t)) return "recibo|cheque";
+    if (e.tipo === "cobro_omitido" || e.tipo === "fuera_de_ruta" || COBRO.test(t)) return "recibo|efectivo";
+    return "nota";
+  }
+  window.acControlExc = function (e) {
+    if (!e) return "";
+    if (e.estado !== "pendiente_autorizacion") {
+      const h = (e.historial || []).filter(x => x && (x.accion === "aprobada" || x.accion === "rechazada")).pop();
+      if (!h) return "";
+      if (h.accion === "rechazada") return `<span class="ac-exc-hecho no">Rechazado por ${esc(h.quien || "")}</span>`;
+      const r = h.resultado || {};
+      return `<span class="ac-exc-hecho">✓ ${r.como === "recibo" ? "Recibo " + esc(r.recibo || "") : "Nota de crédito " + esc(r.nota || "")} por ${money(r.importe)}</span>`;
+    }
+    const v = ELECCION[e.id] || sugerida(e);
+    return `<div class="ac-exc" data-exc="${esc(e.id)}">
+      <label class="ac-exc-l">Se aplica como <select class="ac-exc-como" onchange="acExcElegir('${esc(e.id)}', this.value)">${OPC.map(([k, t]) => `<option value="${k}" ${k === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <button type="button" class="ac-b ac-exc-ok" onclick="acAutorizar('${esc(e.id)}', this)">Autorizar</button>
+      <button type="button" class="ac-b ac-exc-no" onclick="acRechazar('${esc(e.id)}', this)">Rechazar</button>
+      <span class="ac-exc-est" role="status" aria-live="polite"></span></div>`;
+  };
+  window.acExcElegir = (id, v) => { ELECCION[id] = v; document.querySelectorAll(sel(id) + " .ac-exc-como").forEach(s => { s.value = v; }); };
+
+  let enCurso = false;
+  function operar(id, btn, cuerpo, texto) {
+    if (enCurso || !btn) return;
+    enCurso = true;
+    const cajas = [...document.querySelectorAll(sel(id))];
+    cajas.forEach(b => { b.classList.remove("mal", "ok"); b.querySelectorAll("button, select").forEach(x => { x.disabled = true; }); const s = b.querySelector(".ac-exc-est"); if (s) s.textContent = ""; });
+    const orig = btn.innerHTML;
+    btn.innerHTML = '<span class="ac-spin" aria-hidden="true"></span> ' + texto;
+    fetch("/rest/v1/rpc/qr_excepcion_aprobar", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
+      body: JSON.stringify({ p: Object.assign({ id, quien: "PABLO" }, cuerpo) }) })
+      .then(r => r.text().then(t => { let j = null; try { j = t ? JSON.parse(t) : null; } catch (e) {} return { ok: r.ok, j, t }; }))
+      .then(({ ok, j, t }) => {
+        if (!ok || !j || !j.ok) throw new Error((j && (j.motivo || j.message || j.error)) || t || "sin respuesta del servidor");
+        const r = j.resultado || {};
+        const txt = j.estado === "rechazada" ? "✓ Pedido rechazado: el saldo no cambió."
+          : "✓ Listo: " + (r.como === "recibo" ? "recibo " + r.recibo : "nota de crédito " + r.nota) + " por " + money(r.importe) +
+            (j.cliente_nombre ? " en la cuenta de " + j.cliente_nombre : "") + (j.repetida ? " (ya estaba hecho)" : "") + ". La Caja ya lo ve en la cuenta corriente.";
+        btn.innerHTML = "✓ Listo";
+        cajas.forEach(b => { b.classList.add("ok"); const s = b.querySelector(".ac-exc-est"); if (s) s.textContent = txt.replace(/^✓ /, ""); });
+        setTimeout(() => { enCurso = false; if (window.acControlListo) window.acControlListo(txt); }, 1400);
+      })
+      .catch(e => {
+        enCurso = false; btn.innerHTML = orig;
+        cajas.forEach(b => { b.classList.add("mal"); b.querySelectorAll("button, select").forEach(x => { x.disabled = false; }); const s = b.querySelector(".ac-exc-est"); if (s) s.textContent = "No se aplicó: " + e.message; });
+      });
+  }
+  window.acAutorizar = function (id, btn) {
+    btn = btn || document.querySelector(sel(id) + " .ac-exc-ok");
+    if (!btn) return;
+    const v = (btn.closest(".ac-exc").querySelector(".ac-exc-como") || {}).value || "nota";
+    const [como, forma] = v.split("|");
+    operar(id, btn, { como, forma: forma || null }, "Autorizando…");
+  };
+  window.acRechazar = function (id, btn) {
+    if (!confirm("¿Rechazar este pedido? El saldo del cliente no cambia.")) return;
+    operar(id, btn || document.querySelector(sel(id) + " .ac-exc-no"), { accion: "rechazar" }, "Rechazando…");
+  };
+})();
+
 </script>
 </body>
 </html>
