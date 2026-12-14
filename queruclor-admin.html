@@ -259,9 +259,22 @@
   /* Al abrir: lo que este equipo leyó en los últimos 14 días, en segundo plano y de a 8. Arranca YA (este adaptador es lo
      primero de la página): mientras el navegador procesa el resto del archivo, las respuestas van llegando, y las lecturas
      del arranque las encuentran en memoria. */
+  /* admin-arranque-fluido 14/12/2026 */
+  /* Lo que el Admin lee SIEMPRE al arrancar (globo de Control y módulo de avisos): se pide en paralelo desde el primer instante.
+     Las claves son las mismas que arma leer(): «R fn args» / «G tabla?qs». Ver produccion/admin-arranque-fluido-parche.js. */
+  var SEMILLA = {
+    'R qr_avisos {"o":{"para":"admin"}}': { m: "POST", u: "/rest/v1/rpc/qr_avisos", c: { o: { para: "admin" } } },
+    "G qr_estado?select=*": { m: "GET", u: "/rest/v1/qr_estado?select=*" },
+    "G qr_entregas?order=seq.asc": { m: "GET", u: "/rest/v1/qr_entregas?order=seq.asc" },
+    "G qr_devoluciones?select=*": { m: "GET", u: "/rest/v1/qr_devoluciones?select=*" },
+    "G qr_cuenta_movs?order=seq.asc": { m: "GET", u: "/rest/v1/qr_cuenta_movs?order=seq.asc" },
+  };
+  var precargaFin = null;
+  window.qrPrecargaLista = new Promise(function (res) { precargaFin = res; setTimeout(res, 4000); });
   function precargar() {
     /* Corre antes de que este adaptador guarde g0 y reemplace getItem (más abajo): se usa el original del navegador. */
     var m = {}; try { m = JSON.parse((g0 || Storage.prototype.getItem).call(localStorage, LECTURAS_K) || "{}"); } catch (e) {}
+    for (var sk in SEMILLA) if (!m[sk]) m[sk] = SEMILLA[sk];
     var cola = Object.keys(m).filter(function (k) { return !cache[k]; }), activos = 0;
     (function siguiente() {
       while (activos < 8 && cola.length) {
@@ -271,9 +284,10 @@
             .catch(function () {}).then(function () { activos--; siguiente(); });
         })(cola.shift());
       }
+      if (!activos && !cola.length && precargaFin) { precargaFin(); precargaFin = null; }
     })();
   }
-  if (PROD && !window.QR_IMP_PAGINA) precargar();
+  if (PROD && !window.QR_IMP_PAGINA) precargar(); else if (precargaFin) { precargaFin(); precargaFin = null; }
   /* Llegó algo distinto: se redibuja la pantalla activa, sin interrumpir lo que se está haciendo. */
   var timerNuevo = null, pendiente = false, ultimoTab = "", ultimoRepinte = 0;
   function capaAbierta() {
@@ -2030,7 +2044,7 @@ function renderCatRow(p){
   const c=getCosto(p);
   const pv=Math.round(precioVenta(c,m)*100)/100;
   const pb=Math.round(pv*p.uc*100)/100;
-  return '<tr><td><img class="tbl-img" src="'+img+'" onerror="this.style.display=\'none\'"></td>'+
+  return '<tr><td><img class="tbl-img" src="'+img+'" loading="lazy" onerror="this.style.display=\'none\'"></td>'+
     '<td><div style="font-weight:700;font-size:12px">'+p.nombre+'</div><div style="font-size:11px;color:var(--g)">'+p.marca+(p.tipo==='familia'?' · '+p.variantes.length+' aromas':'')+'</div>'+(p.tipo==='familia'?'<span class="badge-mix">MIX</span>':'')+'</td>'+
     '<td><span class="pcat">'+p.cat+'</span></td>'+
     '<td style="text-align:center;font-weight:700">'+p.uc+'</td>'+
@@ -2493,8 +2507,12 @@ function renderHistPagos(){
 
 // ── INIT ────────────────────────────────────────────────────
 initOfertaSelect();
-renderCatTabla();
-renderCatKPIs();
+/* 14/12/2026: en producción el catálogo lo dibuja el módulo nuevo (189 artículos, margen real) apenas llega lo publicado; la tabla
+   vieja (58 productos, sin avisos) se pintaba antes y parecía otra app. Ver produccion/admin-arranque-fluido-parche.js. */
+if (window.QR_PROD_API) {
+  const _tb = document.querySelector('#tab-catalogo tbody'); if (_tb) _tb.innerHTML = '<tr><td colspan="9" style="padding:28px;text-align:center;color:#64748b;font-size:13px">Cargando el catálogo…</td></tr>';
+  const _k = document.getElementById('kpi-catalogo'); if (_k) _k.innerHTML = '<div class="kpi"><div class="kpi-lbl">Artículos en catálogo</div><div class="kpi-val" style="color:#cbd5e1">…</div></div><div class="kpi"><div class="kpi-lbl">Visibles para vendedores</div><div class="kpi-val" style="color:#cbd5e1">…</div></div><div class="kpi"><div class="kpi-lbl">Margen real promedio s/venta</div><div class="kpi-val" style="color:#cbd5e1">…</div></div><div class="kpi"><div class="kpi-lbl">Vencen en ≤30 días</div><div class="kpi-val" style="color:#cbd5e1">…</div></div>';
+} else { renderCatTabla(); renderCatKPIs(); }
 </script>
 <script>
 /* ═══════════════════════════════════════════════════════════════════
@@ -7946,7 +7964,7 @@ renderCatKPIs();
   }
   /* Los módulos llaman esto en cada cambio: se agrupan en un solo
      repintado para no recalcular diez veces por tecla. */
-  window.avRevisar = () => { clearTimeout(pendiente); pendiente = setTimeout(revisar, 250); };
+  window.avRevisar = () => { (window.qrPrecargaLista || Promise.resolve()).then(() => { clearTimeout(pendiente); pendiente = setTimeout(revisar, 250); }); };
 
   /* ── El acento es la marca, siempre ────────────────────────────────
      El código anterior teñía la página con un color por sección. Se lo
@@ -8035,13 +8053,15 @@ renderCatKPIs();
   `;
   document.head.appendChild(st);
 
+  /* 14/12/2026: la primera revisión espera la precarga de lecturas (si no, leía stock, entregas, devoluciones y cuenta de forma
+     síncrona y congelaba 3 s). Después de la precarga, el catálogo real ya suele estar: se revisa una sola vez. */
+  const listas = () => Promise.all([window.qrPrecargaLista || Promise.resolve(), (window.catalogoListo && window.catalogoListo.then) ? window.catalogoListo : Promise.resolve()]);
   function iniciar() {
     engancharTab();
-    revisar();
+    listas().then(() => { revisar(); notificarNuevos(); });
   }
   document.addEventListener("DOMContentLoaded", () => setTimeout(iniciar, 300));
   setTimeout(iniciar, 1200);
-  if (window.catalogoListo && window.catalogoListo.then) window.catalogoListo.then(() => setTimeout(() => { revisar(); notificarNuevos(); }, 1500));
   if (window.ofertasListas && window.ofertasListas.then) window.ofertasListas.then(() => window.avRevisar());
   /* Cada 10 minutos se vuelve a mirar (sin red: es todo local). Así un
      vencimiento que entra en la ventana de 7 días a la mañana avisa
@@ -9453,7 +9473,7 @@ renderCatKPIs();
     };
     window.goTab.__qr = orig.__qr;
     if (conBase()) {
-      try { pintarBadge(QRSrv.rpc("qr_avisos", { o: { para: "admin" } })); } catch (e) {}
+      (window.qrPrecargaLista || Promise.resolve()).then(() => { try { pintarBadge(QRSrv.rpc("qr_avisos", { o: { para: "admin" } })); } catch (e) {} });
       if (QRSrv.escuchar) QRSrv.escuchar(["qr_incidencias", "qr_devoluciones", "qr_stock"], () => {
         if (panel.classList.contains("active") && !document.hidden) pintar();
         else try { pintarBadge(QRSrv.rpc("qr_avisos", { o: { para: "admin", actualizar: false } })); } catch (e) {}
