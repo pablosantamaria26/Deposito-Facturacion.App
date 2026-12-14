@@ -9533,6 +9533,100 @@ body.dep-celu #qrLector .lq-res.vacio{ padding:8px 10px; font-size:13.5px }
   window.QrAgregadosDep = { revisar, vistos: () => [...vistos], version: "2026-12-13" };
 })();
 </script>
+<style id="qrAnularDepCss">
+/* ═══ Pedido anulado desde Facturación — 14/12/2026 · anular pedido desde Facturación ═══ */
+.dan-avisos{display:grid;gap:8px;margin:0 0 10px}
+.dan-avisos:empty{display:none}
+.dan-aviso{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;font:600 14px/1.35 system-ui,sans-serif;color:#0f172a;background:#fef2f2;border:1.5px solid #dc2626}
+.dan-aviso .dan-av-t{flex:1;min-width:0}
+.dan-aviso .dan-av-x{flex:none;min-height:38px;min-width:38px;padding:6px 12px;border-radius:9px;border:1.5px solid #cbd5e1;background:transparent;color:#334155;font:800 13px system-ui,sans-serif;cursor:pointer}
+.dan-velo{position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;z-index:10060;padding:16px}
+.dan-hoja{background:#fff;color:#0f172a;border-radius:14px;padding:18px;width:min(460px,100%);display:grid;gap:10px;box-shadow:0 20px 50px rgba(0,0,0,.25);border-top:6px solid #dc2626}
+.dan-hoja h3{margin:0;font:800 18px system-ui,sans-serif}
+.dan-hoja p{margin:0;font:600 14px/1.45 system-ui,sans-serif;color:#334155}
+.dan-hoja .dan-ok{min-height:46px;border-radius:10px;border:none;background:#0f172a;color:#fff;font:800 15px system-ui,sans-serif;cursor:pointer}
+@media (max-width:480px){.dan-aviso{flex-wrap:wrap}.dan-aviso .dan-av-t{flex-basis:100%}}
+</style>
+<script id="qrAnularDep">
+/* ═══ Pedido anulado desde Facturación — 14/12/2026 · anular pedido desde Facturación ═══
+   Depósito lista pendiente/armado: un pedido anulado desaparece solo. Esta pantalla solo CUENTA por qué desapareció (una lectura liviana
+   de los ids que se fueron, nada en reposo) y, si era el que estaba abierto, frena al armador con el aviso grande. */
+(function () {
+  "use strict";
+  if (window.__qrAnularDep) return; window.__qrAnularDep = true;
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const hhmm = iso => { try { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false }); } catch (e) { return ""; } };
+  const lista = () => (typeof pedidosCache !== "undefined" && Array.isArray(pedidosCache)) ? pedidosCache : [];
+  const activo = () => (typeof pedidoActivo !== "undefined" && pedidoActivo) || null;
+  const KEY = "dan_avisos_v1";
+  let cerrados = new Set(); try { cerrados = new Set(JSON.parse(localStorage.getItem(KEY) || "[]")); } catch (e) {}
+  const avisos = new Map();   // id → fila cancelada
+  const guardar = () => { try { localStorage.setItem(KEY, JSON.stringify([...cerrados].slice(-200))); } catch (e) {} };
+  const texto = q => "🗑 <b>Pedido de " + esc(q.cliente_nombre || ("N° " + q.cliente_id)) + "</b>" + (q.codigo_corto ? " (N° " + esc(q.codigo_corto) + ")" : "") + " <b>anulado desde Facturación</b> por " + esc(String(q.anulado_por || "").toUpperCase() || "FACTURACIÓN") +
+    (q.anulado_at ? " a las " + esc(hhmm(q.anulado_at)) : "") + (q.anulado_motivo ? " · " + esc(q.anulado_motivo) : "") + ". No lo armes" + (q.armado_por ? "; si ya armaste cajas, devolvé la mercadería al estante (las etiquetas de ese pedido ya no valen)" : "") + ".";
+  function pintar() {
+    const box = document.getElementById("listaPedidos"); if (!box || !box.parentNode) return;
+    let strip = document.getElementById("danAvisos");
+    if (!strip) {
+      strip = document.createElement("div"); strip.id = "danAvisos"; strip.className = "dan-avisos"; box.parentNode.insertBefore(strip, box);
+      strip.addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b) return; cerrados.add(b.dataset.id); guardar(); avisos.delete(b.dataset.id); pintar(); });
+    }
+    const lim = Date.now() - 3 * 3600e3;
+    const vivos = [...avisos.values()].filter(q => q.anulado_at && new Date(q.anulado_at).getTime() > lim && !cerrados.has(String(q.id)));
+    const html = vivos.map(q => '<div class="dan-aviso" data-id="' + esc(q.id) + '"><div class="dan-av-t">' + texto(q) + '</div><button type="button" class="dan-av-x" data-id="' + esc(q.id) + '" aria-label="Cerrar aviso" title="Entendido">✕</button></div>').join("");
+    if (strip._html !== html) { strip.innerHTML = html; strip._html = html; }
+  }
+  /* Aviso grande: el pedido que estaba abierto se anuló. Un solo botón; cierra el panel. */
+  function frenar(q) {
+    if (document.getElementById("danHoja")) return;
+    const v = document.createElement("div"); v.id = "danHoja"; v.className = "dan-velo";
+    v.innerHTML = '<div class="dan-hoja" role="alertdialog" aria-modal="true" aria-labelledby="danT"><h3 id="danT">🗑 Este pedido se anuló</h3>' +
+      "<p><b>" + esc(q.cliente_nombre || ("N° " + q.cliente_id)) + "</b>" + (q.codigo_corto ? " (N° " + esc(q.codigo_corto) + ")" : "") + " fue anulado desde Facturación por <b>" + esc(String(q.anulado_por || "FACTURACIÓN").toUpperCase()) + "</b>" + (q.anulado_at ? " a las <b>" + esc(hhmm(q.anulado_at)) + "</b>" : "") + (q.anulado_motivo ? ": <i>" + esc(q.anulado_motivo) + "</i>" : "") + ".</p>" +
+      "<p><b>No lo sigas armando.</b> Lo que ya hayas armado vuelve al estante: el stock del sistema ya está libre y las etiquetas de este pedido ya no valen.</p>" +
+      '<button type="button" class="dan-ok" data-ok>Entendido, lo desarmo</button></div>';
+    document.body.appendChild(v);
+    v.addEventListener("click", ev => { if (ev.target.closest("[data-ok]")) { v.remove(); cerrados.add(String(q.id)); guardar(); avisos.delete(String(q.id)); try { if (typeof volverALista === "function") volverALista(); } catch (e) {} pintar(); } });
+    setTimeout(() => { const b = v.querySelector("[data-ok]"); if (b) b.focus(); }, 30);
+  }
+  async function revisar(ids) {
+    if (!ids.length) return;
+    const ps = await sbGet("pedidos", "id=in.(" + ids.slice(0, 5).join(",") + ")&estado=eq.cancelado&select=id,estado,cliente_id,cliente_nombre,codigo_corto,anulado_motivo,anulado_por,anulado_at,armado_por");
+    for (const q of (ps || [])) {
+      if (q.estado !== "cancelado") continue;
+      avisos.set(String(q.id), q);
+      const a = activo();
+      if (a && String(a.id) === String(q.id)) frenar(q);
+      else if (typeof toast === "function") try { toast("🗑 Pedido anulado desde Facturación: " + (q.cliente_nombre || "N° " + q.cliente_id), "mod"); } catch (e) {}
+    }
+    pintar();
+  }
+  /* Con cada recarga de la lista: los pedidos que desaparecieron (y el abierto, si ya no está) se consultan UNA vez. */
+  const prevCargar = window.cargarPedidos;
+  if (typeof prevCargar === "function") window.cargarPedidos = async function () {
+    const antes = lista().map(p => String(p.id));
+    const r = await prevCargar.apply(this, arguments);
+    try {
+      const ahora = new Set(lista().map(p => String(p.id)));
+      const idos = antes.filter(id => !ahora.has(id) && !avisos.has(id) && !cerrados.has(id));
+      const a = activo();
+      if (a && a.estado !== "cancelado" && !ahora.has(String(a.id)) && !idos.includes(String(a.id)) && !avisos.has(String(a.id))) idos.push(String(a.id));
+      if (idos.length) await revisar(idos);
+      else pintar();
+    } catch (e) {}
+    return r;
+  };
+  /* Al abrir un pedido que ya está cancelado (tarjeta vieja): se frena y no se arma. */
+  const prevAbrir = window.abrirPedido;
+  if (typeof prevAbrir === "function") window.abrirPedido = async function () {
+    const r = await prevAbrir.apply(this, arguments);
+    try { const a = activo(); if (a && a.estado === "cancelado") { avisos.set(String(a.id), a); frenar(a); } } catch (e) {}
+    return r;
+  };
+  const prevRender = window.renderLista;
+  if (typeof prevRender === "function") window.renderLista = function () { const r = prevRender.apply(this, arguments); try { pintar(); } catch (e) {} return r; };
+  window.QrAnularDep = { version: "2026-12-14", avisos: () => [...avisos.values()] };
+})();
+</script>
 <script id="qrActualizador" data-sw="./service-worker.js">
 /* ═══════════════════════════════════════════════════════════════════
    ACTUALIZADOR COMÚN (19/11/2026) — Reparto, Caja, Depósito, Facturación y Admin.

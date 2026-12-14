@@ -2315,6 +2315,7 @@ body.compacta:not(.m-comoda) #app #itemsPanel .m-chq-r, body.m-densa #app #items
       <!-- Vista Pedidos en proceso -->
       <div id="armarView" style="display:none;flex-direction:column;flex:1;overflow:hidden;">
         <div id="procesoListHeader" style="padding:10px 14px;border-bottom:1px solid var(--border);font-size:11px;font-weight:800;color:var(--prox);text-transform:uppercase;letter-spacing:.8px;flex-shrink:0;">🏭 Estado del depósito</div>
+        <div class="fan-buscar-wrap"><input id="fanBuscar" type="search" inputmode="search" autocomplete="off" placeholder="Buscar en proceso: cliente, N° o código" aria-label="Buscar pedido en proceso"><span id="fanBuscarN" class="fan-buscar-n" aria-live="polite"></span></div>
         <div id="procesoList"></div>
       </div>
       <!-- Vista Historial -->
@@ -2513,6 +2514,7 @@ body.compacta:not(.m-comoda) #app #itemsPanel .m-chq-r, body.m-densa #app #items
     <div style="font-size:12px;font-weight:900;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin-bottom:8px;">Items del pedido</div>
     <div id="mpItems" style="display:flex;flex-direction:column;gap:6px;max-height:38vh;overflow-y:auto;margin-bottom:16px;"></div>
     <div class="modal-btns">
+      <button class="modal-btn cancel fan-btn" id="fanBtnProceso" onclick="QrAnular.desdeProceso()" title="Anular este pedido: no sale, no se factura, el stock vuelve">🗑 Anular pedido</button>
       <button class="modal-btn cancel" onclick="cerrarModalProceso()">Cerrar</button>
       <button class="modal-btn ok"     onclick="irAFacturacion()">📋 Ir a facturar</button>
     </div>
@@ -3603,10 +3605,10 @@ async function cargarEnProceso() {
         <div class="proc-item" onclick="verProceso('${p.id}')"
           style="animation:pulseArmando 1.5s ease-in-out ${i*300}ms infinite,fadeInUp .2s ease ${i*50}ms both;background:var(--man-bg);border-color:var(--man-brd);">
           <div class="proc-nombre">${p.cliente_nombre || "Cliente "+p.cliente_id}</div>
-          <div class="proc-meta">${icon} ${fmtFecha(p.fecha_entrega).toUpperCase()}${ndLabelA ? " · 📋 "+ndLabelA : ""}</div>
+          <div class="proc-meta">${icon} ${fmtFecha(p.fecha_entrega).toUpperCase()}${ndLabelA ? " · 📋 "+ndLabelA : ""} · N° ${p.cliente_id || "—"}</div>
           ${p.armado_por ? `<div class="proc-meta" style="margin-top:4px;color:var(--manana);font-weight:800;">🧑‍🏭 ${p.armado_por} está armando este pedido...</div>` : `<div class="proc-pulse">🔄 Se está armando este pedido...</div>`}
           <div style="display:flex;gap:8px;margin-top:10px;">
-            <button onclick="event.stopPropagation();verProceso('${p.id}')" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12px;font-weight:700;cursor:pointer;">🔍 Consultá</button>
+            <button type="button" class="fan-consulta" onclick="event.stopPropagation();verProceso('${p.id}')">🔍 Consultá</button>
             <button onclick="event.stopPropagation();irAFacturacionDirecta('${p.id}')" style="flex:1;padding:8px;border-radius:8px;border:none;background:var(--prox);color:#fff;font-size:12px;font-weight:700;cursor:pointer;">📋 Ir a facturar</button>
           </div>
         </div>`;
@@ -3623,9 +3625,10 @@ async function cargarEnProceso() {
       return `
         <div class="proc-item-listo" onclick="irAFacturacionDirecta('${p.id}')" style="animation:fadeInUp .2s ease ${i*50}ms both">
           <div class="proc-nombre">${p.cliente_nombre || "Cliente "+p.cliente_id}</div>
-          <div class="proc-meta">${icon} ${fmtFecha(p.fecha_entrega).toUpperCase()}${ndLabelL ? " · 📋 "+ndLabelL : ""}</div>
+          <div class="proc-meta">${icon} ${fmtFecha(p.fecha_entrega).toUpperCase()}${ndLabelL ? " · 📋 "+ndLabelL : ""} · N° ${p.cliente_id || "—"}</div>
           ${p.armado_por ? `<div class="proc-meta" style="margin-top:3px;color:var(--success);font-weight:700;">🧑‍🏭 Armado por: ${p.armado_por}</div>` : ""}
           <div style="color:var(--success);font-size:12px;font-weight:800;margin-top:6px;">✅ Listo — hacé click para facturar</div>
+          <div style="display:flex;gap:8px;margin-top:8px;"><button type="button" class="fan-consulta" onclick="event.stopPropagation();verProceso('${p.id}')">🔍 Consultá</button></div>
         </div>`;
     }).join("");
   }
@@ -3641,8 +3644,9 @@ async function cargarEnProceso() {
       return `
         <div class="proc-item-pend" style="animation:fadeInUp .2s ease ${i*40}ms both">
           <div class="proc-nombre" style="color:var(--text);">${p.cliente_nombre || "Cliente "+p.cliente_id}</div>
-          <div class="proc-meta">${icon} ${fmtFecha(p.fecha_entrega).toUpperCase()}${ndLabelP ? " · 📋 "+ndLabelP : ""}</div>
+          <div class="proc-meta">${icon} ${fmtFecha(p.fecha_entrega).toUpperCase()}${ndLabelP ? " · 📋 "+ndLabelP : ""} · N° ${p.cliente_id || "—"}</div>
           <div style="color:var(--muted);font-size:11px;margin-top:4px;">⏳ Esperando en cola del depósito</div>
+          <div style="display:flex;gap:8px;margin-top:10px;"><button type="button" class="fan-consulta" onclick="event.stopPropagation();verProceso('${p.id}')">🔍 Consultá</button></div>
         </div>`;
     }).join("");
   }
@@ -15071,6 +15075,186 @@ var qrcode = function() {
     return r;
   };
   window.QrAgregadosFac = { version: "2026-12-13", avisos: () => [...avisos.values()] };
+})();
+</script>
+<style id="qrAnularFacCss">
+/* ═══ Anular pedido — 14/12/2026 · anular pedido desde Facturación ═══ */
+.fan-btn{background:#fee2e2!important;color:#991b1b!important;border:1.5px solid #fca5a5!important}
+.fan-btn:hover{background:#fecaca!important}
+.fan-consulta{flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12px;font-weight:700;cursor:pointer}
+.fan-buscar-wrap{display:flex;align-items:center;gap:8px;padding:8px 12px 4px}
+#fanBuscar{flex:1;min-width:0;min-height:38px;border:1.5px solid var(--border);border-radius:10px;padding:6px 12px;font:600 14px system-ui,sans-serif;background:var(--bg);color:var(--text)}
+#fanBuscar:focus{outline:2px solid #2563eb;outline-offset:1px}
+.fan-buscar-n{flex:none;font:700 12px system-ui,sans-serif;color:var(--muted);white-space:nowrap}
+.fan-buscar-n:empty{display:none}
+.fan-oculto{display:none!important}
+.fan-barra{display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:14px 0 6px;margin-top:8px;border-top:1px dashed var(--border)}
+.fan-barra .fan-nota{flex:1;min-width:0;font:600 12px/1.35 system-ui,sans-serif;color:var(--muted)}
+.fan-barra button{flex:none;min-height:40px;padding:8px 14px;border-radius:10px;border:1.5px solid #fca5a5;background:#fee2e2;color:#991b1b;font:800 14px system-ui,sans-serif;cursor:pointer}
+.fan-barra button:disabled{opacity:.6;cursor:wait}
+.fan-hoja .fc-pin{display:grid;gap:6px;margin-top:4px}
+.fan-hoja .fc-pin label{font:700 13px system-ui,sans-serif;color:#334155}
+.fan-hoja .fc-pin input{min-height:42px;border:1.5px solid #cbd5e1;border-radius:10px;padding:8px 10px;font:700 18px/1 system-ui,sans-serif;letter-spacing:4px;width:140px}
+.fan-hoja .fc-pin input.mal{border-color:#dc2626;background:#fef2f2}
+.fan-hoja .fan-err{color:#b91c1c;font:700 13px system-ui,sans-serif;min-height:16px}
+.fan-hoja .fan-res{display:grid;gap:6px;font:600 14px/1.4 system-ui,sans-serif}
+.fan-hoja .fan-res li{margin:0}
+.fan-vacio{padding:18px 14px;color:var(--muted);font:600 14px/1.4 system-ui,sans-serif;text-align:center}
+.fan-aviso-dep{margin-top:6px;padding:8px 10px;border-radius:10px;background:#fffbeb;border:1.5px solid #f59e0b;color:#0f172a;font:600 13px/1.4 system-ui,sans-serif}
+@media (max-width:480px){.fan-barra{flex-wrap:wrap}.fan-barra .fan-nota{flex-basis:100%}.fan-barra button{width:100%}}
+</style>
+<script id="qrAnularFac">
+/* ═══ Anular pedido — 14/12/2026 · anular pedido desde Facturación ═══
+   La regla vive en el servidor (qr_pedido_anular, migración 072). Esta pantalla: busca, pregunta motivo + PIN, llama UNA vez y cuenta
+   lo que pasó. Nada de stock ni de estado se decide acá. */
+(function () {
+  "use strict";
+  if (window.QrAnular) return;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const aviso = (t, tipo) => { try { if (typeof toast === "function") toast(t, tipo || ""); } catch (e) {} };
+  const quien = () => { try { return (typeof currentUser !== "undefined" && currentUser) || localStorage.getItem("factUser") || "LAURA"; } catch (e) { return "LAURA"; } };
+  const PIN = () => { try { return String(typeof PIN_EDIT !== "undefined" ? PIN_EDIT : "2817"); } catch (e) { return "2817"; } };
+  const opNuevo = () => "an-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+  const nombre = p => (p && (p.cliente_nombre || ("Cliente " + p.cliente_id))) || "";
+  const cod = p => p && p.codigo_corto ? " (N° " + esc(p.codigo_corto) + ")" : "";
+  let ocupado = false;
+  const MOTIVOS = ["El cliente no lo quiere", "Pedido duplicado", "Cargado por error", "Otro"];
+
+  async function llamar(fn, body) {
+    const r = await fetch("/rest/v1/rpc/" + fn, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store" });
+    let j = null; try { j = await r.json(); } catch (e) {}
+    if (!r.ok) throw new Error((j && (j.message || j.motivo)) || ("error " + r.status));
+    return j;
+  }
+
+  /* ── Hoja de anulación: motivo + detalle + PIN (siempre). Devuelve {motivo} o null. ── */
+  function hojaAnular(p) {
+    return new Promise(res => {
+      const v = document.createElement("div"); v.id = "fanHoja"; v.className = "fc-velo";
+      const ops = MOTIVOS.map((t, i) => '<label class="fc-op"><input type="radio" name="fanMot" value="' + esc(t) + '"' + (i === 0 ? " checked" : "") + "> " + esc(t) + "</label>").join("");
+      v.innerHTML = '<div class="fc-hoja fan-hoja" role="dialog" aria-modal="true" aria-labelledby="fanHojaT"><h3 id="fanHojaT">Anular el pedido de ' + esc(nombre(p)) + cod(p) + "</h3>" +
+        '<p>Deja de existir para el circuito: <b>no sale, no se factura y no llega a Reparto</b>. El stock de Queruclor que tenía reservado vuelve a estar disponible' +
+        (p.estado === "armado" || p.armado_por ? ' y, como Depósito ya lo tocó, queda el aviso para que desarmen las cajas' : "") + ". Queda anotado quién lo anuló y por qué. <b>No se puede deshacer.</b></p>" +
+        ops + '<input id="fanMotTxt" class="fc-txt" maxlength="160" placeholder="Detalle (opcional)">' +
+        '<div class="fc-pin"><label for="fanPin">PIN de edición</label><input id="fanPin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="PIN de edición"></div>' +
+        '<div class="fan-err" id="fanErr"></div>' +
+        '<div class="fc-bts"><button type="button" class="fc-b ghost" data-x>Cancelar</button><button type="button" class="fc-b warn" data-si>🗑 Anular pedido</button></div></div>';
+      document.body.appendChild(v);
+      const cerrar = r => { v.remove(); res(r); };
+      const intentar = () => {
+        const sel = v.querySelector("input[name=fanMot]:checked"), txt = ($("fanMotTxt").value || "").trim(), pin = $("fanPin");
+        const motivo = [sel ? sel.value : "", txt].filter(Boolean).join(" · ");
+        if (!motivo) { $("fanErr").textContent = "Elegí un motivo."; $("fanMotTxt").focus(); return; }
+        if (sel && sel.value === "Otro" && !txt) { $("fanErr").textContent = "Con «Otro», contá en una línea por qué."; $("fanMotTxt").focus(); return; }
+        if (pin.value !== PIN()) { pin.classList.add("mal"); $("fanErr").textContent = "PIN incorrecto."; pin.value = ""; pin.focus(); aviso("PIN incorrecto ✗", "error"); return; }
+        cerrar({ motivo });
+      };
+      v.addEventListener("click", ev => {
+        if (ev.target === v || ev.target.closest("[data-x]")) return cerrar(null);
+        if (ev.target.closest("[data-si]")) intentar();
+      });
+      v.addEventListener("keydown", ev => { if (ev.key === "Escape") cerrar(null); if (ev.key === "Enter" && ev.target.id === "fanPin") { ev.preventDefault(); intentar(); } });
+      setTimeout(() => { try { $("fanPin").focus(); } catch (e) {} }, 30);
+    });
+  }
+  /* Hoja informativa (un solo botón). */
+  function hojaInfo(titulo, html, boton) {
+    return new Promise(res => {
+      const v = document.createElement("div"); v.className = "fc-velo"; v.id = "fanInfo";
+      v.innerHTML = '<div class="fc-hoja fan-hoja" role="dialog" aria-modal="true"><h3>' + esc(titulo) + "</h3>" + html + '<div class="fc-bts"><button type="button" class="fc-b ok" data-x>' + esc(boton || "Entendido") + "</button></div></div>";
+      document.body.appendChild(v);
+      v.addEventListener("click", ev => { if (ev.target === v || ev.target.closest("[data-x]")) { v.remove(); res(); } });
+      setTimeout(() => { const b = v.querySelector("[data-x]"); if (b) b.focus(); }, 30);
+    });
+  }
+
+  /* ── La anulación ── */
+  async function anular(p) {
+    if (!p || !p.id || ocupado) return;
+    if (p.facturado_at || p.estado === "facturado") { await hojaInfo("Este pedido ya está facturado", "<p>No se anula desde acá. Lo que corresponde es una <b>nota de crédito</b> desde la ficha del pedido (Historial → el pedido → Nota de crédito): esa sí devuelve el stock y ajusta la cuenta del cliente.</p>"); return; }
+    if (p.estado === "cancelado") { aviso("Ese pedido ya estaba anulado.", "mod"); return; }
+    const h = await hojaAnular(p); if (!h) return;
+    ocupado = true; pintarBarra();
+    const btn = $("fanBtnProceso"); if (btn) btn.disabled = true;
+    try {
+      const r = await llamar("qr_pedido_anular", { p: { pedido: String(p.id), motivo: h.motivo, quien: quien(), op: opNuevo() } });
+      if (!r || r.ok !== true) {
+        if (r && r.motivo === "facturado") { await hojaInfo("Este pedido ya está facturado", "<p>Se facturó" + (r.remito ? " (remito <b>" + esc(r.remito) + "</b>)" : "") + " antes de que llegaras a anularlo. No se tocó nada: lo que corresponde es una <b>nota de crédito</b> desde la ficha del pedido.</p>"); }
+        else if (r && r.motivo === "no_encontrado") aviso("Ese pedido ya no existe.", "error");
+        else aviso("No se anuló: " + ((r && r.motivo) || "respuesta inesperada"), "error");
+        return;
+      }
+      if (r.repetido) { aviso("Ya estaba anulado (" + esc(r.anulado_por || "") + ").", "mod"); }
+      else {
+        const li = [];
+        li.push("<li>Ya no aparece en Depósito, en Facturación ni en Reparto.</li>");
+        li.push("<li>Stock de Queruclor: " + (r.reservas_liberadas ? "<b>" + r.reservas_liberadas + (r.reservas_liberadas === 1 ? " reserva liberada" : " reservas liberadas") + "</b>, vuelve a estar disponible" : "no tenía reservas") + ".</li>");
+        if (r.bultos_anulados) li.push("<li><b>" + r.bultos_anulados + (r.bultos_anulados === 1 ? " caja etiquetada anulada" : " cajas etiquetadas anuladas") + "</b>: esas etiquetas ya no valen.</li>");
+        if (r.impresiones_canceladas) li.push("<li>" + r.impresiones_canceladas + (r.impresiones_canceladas === 1 ? " impresión cancelada" : " impresiones canceladas") + ".</li>");
+        li.push("<li>Queda registrado: <b>" + esc(r.anulado_por || quien()) + "</b> · " + esc(r.anulado_motivo || h.motivo) + ".</li>");
+        const dep = r.deposito_lo_toco ? '<div class="fan-aviso-dep">⚠️ <b>Depósito ya lo había empezado a armar' + (r.armado_por ? " (" + esc(r.armado_por) + ")" : "") + ".</b> La mercadería física hay que volverla al estante: les aparece el aviso en su pantalla y queda la incidencia en Administración.</div>" : "";
+        aviso("Pedido anulado: " + nombre(p), "ok");
+        await hojaInfo("Pedido anulado · " + nombre(p) + (r.codigo_corto ? " (N° " + r.codigo_corto + ")" : ""), '<ul class="fan-res">' + li.join("") + "</ul>" + dep, "Listo");
+      }
+      /* Limpieza de la pantalla */
+      try { if (typeof cerrarModalProceso === "function") cerrarModalProceso(); } catch (e) {}
+      try {
+        if (typeof pedidoActivo !== "undefined" && pedidoActivo && String(pedidoActivo.id) === String(p.id)) {
+          pedidoActivo = null; itemsActivos = [];
+          const ip = $("itemsPanel"); if (ip) ip.innerHTML = '<div class="fan-vacio">Pedido ' + esc(p.codigo_corto || "") + " de " + esc(nombre(p)) + " anulado · " + esc(h.motivo) + "</div>";
+          const pp = $("pedidoPanel"), ns = $("noSel"); if (pp) pp.style.display = "none"; if (ns) ns.style.display = "";
+        }
+      } catch (e) {}
+      try { if (typeof cargarPedidos === "function") await cargarPedidos(); } catch (e) {}
+      try { const av = $("armarView"); if (av && av.style.display !== "none" && typeof cargarEnProceso === "function") await cargarEnProceso(); } catch (e) {}
+    } catch (x) { aviso("No se anuló: " + x.message, "error"); }
+    finally { ocupado = false; if (btn) btn.disabled = false; pintarBarra(); }
+  }
+  function desdeProceso() { const p = (typeof _proActual !== "undefined" && _proActual) || null; if (!p) return aviso("Abrí primero el pedido.", "error"); anular(p); }
+
+  /* ── Botón al pie del pedido abierto en «Facturar» ── */
+  function pintarBarra() {
+    const ip = $("itemsPanel"), p = (typeof pedidoActivo !== "undefined" && pedidoActivo) || null, viejo = $("fanBarra");
+    if (!ip || !p || p.estado === "facturado" || p.facturado_at || p.estado === "cancelado") { if (viejo) viejo.remove(); return; }
+    const b = viejo || document.createElement("div");
+    if (!viejo) { b.id = "fanBarra"; b.className = "fan-barra"; b.addEventListener("click", ev => { if (ev.target.closest("button")) anular((typeof pedidoActivo !== "undefined" && pedidoActivo) || null); }); }
+    b.innerHTML = '<div class="fan-nota">¿El cliente no lo quiere o se cargó por error? Se anula acá: no sale, no se factura y el stock vuelve.</div><button type="button"' + (ocupado ? " disabled" : "") + ">🗑 Anular este pedido</button>";
+    if (b.parentNode !== ip) ip.appendChild(b); else if (ip.lastElementChild !== b) ip.appendChild(b);
+  }
+  function enganchar() {
+    const wrap = (n, fn) => { const o = window[n]; if (typeof o !== "function" || o.__fan) return; const w = function () { const r = o.apply(this, arguments); const seguir = () => { try { fn(); } catch (e) { console.warn("[anular]", e); } }; if (r && typeof r.then === "function") return r.then(x => { seguir(); return x; }); seguir(); return r; }; w.__fan = true; window[n] = w; };
+    wrap("renderItemsF", pintarBarra);
+    wrap("seleccionar", pintarBarra);
+    wrap("cargarEnProceso", filtrar);
+  }
+
+  /* ── Buscador de «En proceso» (filtra lo que ya está en pantalla: cero consultas) ── */
+  const norm = s => String(s || "").toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+  function filtrar() {
+    const inp = $("fanBuscar"), box = $("procesoList"), n = $("fanBuscarN"); if (!inp || !box) return;
+    const q = norm(inp.value); const items = [...box.children];
+    let vis = 0, tot = 0, titulo = null, titVis = false;
+    const esTarjeta = el => /\bproc-item/.test(el.className || "");
+    items.forEach(el => {
+      if (!esTarjeta(el)) { if (titulo) titulo.classList.toggle("fan-oculto", !titVis && !!q); titulo = el; titVis = false; return; }
+      tot++;
+      const ok = !q || norm(el.textContent).includes(q);
+      el.classList.toggle("fan-oculto", !ok); if (ok) { vis++; titVis = true; }
+    });
+    if (titulo) titulo.classList.toggle("fan-oculto", !titVis && !!q);
+    if (n) n.textContent = q ? (vis ? vis + " de " + tot : "ninguno") : "";
+    let vacio = $("fanSinResultados");
+    if (q && !vis && tot) { if (!vacio) { vacio = document.createElement("div"); vacio.id = "fanSinResultados"; vacio.className = "fan-vacio"; box.appendChild(vacio); } vacio.textContent = "Ningún pedido en proceso coincide con «" + inp.value.trim() + "». Si ya está facturado, buscalo en Historial."; }
+    else if (vacio) vacio.remove();
+  }
+  function iniciar() {
+    enganchar();
+    const inp = $("fanBuscar"); if (inp) { inp.addEventListener("input", filtrar); inp.addEventListener("search", filtrar); }
+    pintarBarra();
+  }
+  window.QrAnular = { version: "2026-12-14", anular, desdeProceso, filtrar };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", iniciar); else iniciar();
 })();
 </script>
 <script id="qrActualizador" data-sw="./service-worker.js">
