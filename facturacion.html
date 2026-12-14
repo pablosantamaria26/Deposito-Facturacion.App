@@ -2766,7 +2766,7 @@ async function seleccionar(id) {
     renderItemsF();
     // Pasar a en_facturacion si estaba armado (25/11/2026: salvo que falte preparar Queruclor en Depósito: así no desaparece de su lista)
     if (pedidoActivo.estado === "armado" && !(window.qrContingencia && await qrContingencia.faltaQr(pedidoActivo, itemsActivos))) {
-      await sbPatch("pedidos", `id=eq.${id}`, { estado: "en_facturacion" });
+      await sbPatch("pedidos", `id=eq.${id}&estado=eq.armado`, { estado: "en_facturacion" });   /* 13/12/2026 · agregados del vendedor: solo si SIGUE armado (un agregado pudo devolverlo a Depósito) */
       pedidoActivo.estado = "en_facturacion";
       renderHeader();
       cargarPedidos();
@@ -14965,6 +14965,114 @@ var qrcode = function() {
   .imp-sem-pie{ display:flex; gap:8px; align-items:center; justify-content:flex-end; flex-wrap:wrap; } .imp-sem-pie .imp-sem-m{ margin-right:auto; }
   .imp-sem-m{ color:#64748b; font-size:13.5px; }
 </style>
+<style id="qrAgregadosFacCss">
+/* 13/12/2026 · agregados del vendedor */
+.fag-velo{position:fixed;inset:0;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;z-index:10080;padding:14px}
+.fag-hoja{background:#fff;color:#0f172a;border-radius:18px;width:min(520px,100%);display:grid;gap:12px;padding:20px 18px;box-shadow:0 24px 60px rgba(0,0,0,.35);border-top:8px solid #f59e0b;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.fag-hoja h3{margin:0;font-size:21px;line-height:1.2}
+.fag-hoja p{margin:0;font-size:15px;line-height:1.45;color:#334155}
+.fag-hoja p b{color:#0f172a}
+.fag-ok{min-height:50px;border-radius:12px;border:none;background:#0f172a;color:#fff;font:800 16px system-ui,sans-serif;cursor:pointer}
+.fag-avisos{display:grid;gap:6px;padding:8px 12px 4px;flex-shrink:0}
+.fag-avisos[hidden]{display:none}
+.fag-aviso{display:flex;align-items:flex-start;gap:8px;background:#fffbeb;border:1px solid #f59e0b;border-left:6px solid #f59e0b;border-radius:10px;padding:8px 8px 8px 10px;color:#0f172a}
+.fag-av-t{flex:1;font-size:13px;line-height:1.4}
+.fag-av-t b{font-weight:800}
+.fag-av-x{flex-shrink:0;width:34px;height:34px;border-radius:8px;border:1px solid #e2e8f0;background:#fff;color:#334155;font:700 14px system-ui,sans-serif;cursor:pointer}
+</style>
+<script id="qrAgregadosFac">
+/* ═══ AGREGADOS del vendedor — 13/12/2026 · agregados del vendedor ═══ */
+(function () {
+  "use strict";
+  if (window.__qrAgregadosFac) return; window.__qrAgregadosFac = true;
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const hhmm = iso => { try { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false }); } catch (e) { return ""; } };
+  const activo = () => (typeof pedidoActivo !== "undefined" && pedidoActivo) || null;
+  const lista = () => (typeof pedidosAll !== "undefined" && Array.isArray(pedidosAll)) ? pedidosAll : [];
+  function hoja(titulo, html) {
+    const v = document.createElement("div"); v.className = "fag-velo";
+    v.innerHTML = '<div class="fag-hoja" role="dialog" aria-modal="true"><h3>' + titulo + "</h3><p>" + html + '</p><button type="button" class="fag-ok">Entendido</button></div>';
+    v.addEventListener("click", ev => { if (ev.target === v || ev.target.closest(".fag-ok")) v.remove(); });
+    document.body.appendChild(v); setTimeout(() => { const b = v.querySelector(".fag-ok"); if (b) b.focus(); }, 30);
+  }
+  function avisarVolvio(p, antes) {
+    const nAntes = Number((antes && antes.agregados) || 0), nAhora = Number(p.agregados || 0), n = nAhora - nAntes;
+    const quien = p.agregado_por || p.vendedor || "El vendedor", cod = p.codigo_corto ? " (N° " + esc(p.codigo_corto) + ")" : "";
+    if (n > 0) hoja("↩ Este pedido volvió a Depósito", "<b>" + esc(String(quien).toUpperCase()) + "</b> agregó <b>" + n + (n === 1 ? " artículo" : " artículos") + "</b>" + (p.agregado_at ? " a las <b>" + esc(hhmm(p.agregado_at)) + "</b>" : "") + " al pedido de <b>" + esc(p.cliente_nombre || ("N° " + p.cliente_id)) + "</b>" + cod + ". Depósito lo termina de armar y vuelve a aparecer acá, completo. Lo ya armado se conserva.");
+    else hoja("↩ Este pedido volvió a Depósito", "El pedido de <b>" + esc(p.cliente_nombre || ("N° " + p.cliente_id)) + "</b>" + cod + " ya no está armado: vuelve a aparecer acá cuando Depósito lo termine.");
+    if (typeof toast === "function") try { toast("↩ Volvió a Depósito: " + (p.cliente_nombre || "N° " + p.cliente_id), "mod"); } catch (e) {}
+  }
+  function cerrarPanel() {
+    try { pedidoActivo = null; itemsActivos = []; } catch (e) {}
+    const pp = document.getElementById("pedidoPanel"), ns = document.getElementById("noSel");
+    if (pp) pp.style.display = "none"; if (ns) ns.style.display = "";
+    try { if (typeof renderLista === "function") renderLista(); } catch (e) {}
+  }
+  /* Al elegir un pedido que ya no está armado (volvió a Depósito): se avisa y no se abre. */
+  const prevSel = window.seleccionar;
+  if (typeof prevSel === "function") window.seleccionar = async function (id) {
+    const antes = lista().find(p => String(p.id) === String(id)) || null;
+    const r = await prevSel.apply(this, arguments);
+    try {
+      const p = activo();
+      if (p && String(p.id) === String(id) && p.estado === "pendiente") { avisarVolvio(p, antes); cerrarPanel(); if (typeof cargarPedidos === "function") cargarPedidos(); }
+    } catch (e) {}
+    return r;
+  };
+  /* ── Franja «volvió a Depósito» arriba de la lista: para que quien factura entienda por qué desapareció un pedido ── */
+  const KEY_AV = "fag_avisos_v1";
+  let cerrados = new Set(); try { cerrados = new Set(JSON.parse(localStorage.getItem(KEY_AV) || "[]")); } catch (e) {}
+  const avisos = new Map();   // id → fila del pedido que volvió (estado pendiente, agregado_situacion pedido_reabierto)
+  const claveAv = q => q.id + "|" + (q.agregados || 0);
+  function guardarCerrados() { try { localStorage.setItem(KEY_AV, JSON.stringify([...cerrados].slice(-200))); } catch (e) {} }
+  function textoAv(q) {
+    const quien = esc(String(q.agregado_por || q.vendedor || "El vendedor").toUpperCase());
+    const n = Number(q.agregado_n || 0), arts = n ? n + (n === 1 ? " artículo" : " artículos") : "artículos";
+    const cod = q.codigo_corto ? " (N° " + esc(q.codigo_corto) + ")" : "";
+    return "<b>" + esc(q.cliente_nombre || ("N° " + q.cliente_id)) + "</b>" + cod + " volvió a Depósito: <b>" + quien + "</b> agregó <b>" + arts + "</b>" + (q.agregado_at ? " a las <b>" + esc(hhmm(q.agregado_at)) + "</b>" : "") + ". Se lo suman allá y vuelve acá completo.";
+  }
+  function pintarAvisos() {
+    const l = document.getElementById("pedidosList"); if (!l || !l.parentNode) return;
+    let strip = document.getElementById("fagAvisos");
+    if (!strip) {
+      strip = document.createElement("div"); strip.id = "fagAvisos"; strip.className = "fag-avisos"; strip.hidden = true;
+      l.parentNode.insertBefore(strip, l);
+      strip.addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b) return; const q = avisos.get(b.dataset.id); if (!q) return; cerrados.add(claveAv(q)); guardarCerrados(); avisos.delete(b.dataset.id); pintarAvisos(); });
+    }
+    const lim = Date.now() - 3 * 3600e3;
+    const vivos = [...avisos.values()].filter(q => q.estado === "pendiente" && q.agregado_at && new Date(q.agregado_at).getTime() > lim && !cerrados.has(claveAv(q)) && !lista().some(x => String(x.id) === String(q.id)));
+    strip.hidden = !vivos.length;
+    strip.innerHTML = vivos.map(q => '<div class="fag-aviso" data-id="' + esc(q.id) + '"><div class="fag-av-t">↩ ' + textoAv(q) + '</div><button type="button" class="fag-av-x" data-id="' + esc(q.id) + '" aria-label="Cerrar aviso" title="Entendido">✕</button></div>').join("");
+  }
+  /* Con cada recarga de la lista: los armados que desaparecieron se consultan UNA vez (máx. 3, una sola lectura liviana).
+     Si están pendientes con agregados → franja + (si estaba abierto) aviso grande y se cierra el panel. */
+  const prevCargar = window.cargarPedidos;
+  if (typeof prevCargar === "function") window.cargarPedidos = async function () {
+    const antesIds = lista().filter(p => p.estado === "armado").map(p => ({ id: String(p.id), fila: p }));
+    const r = await prevCargar.apply(this, arguments);
+    try {
+      const act = activo(), ahora = new Set(lista().map(x => String(x.id)));
+      const sumidos = antesIds.filter(x => !ahora.has(x.id)).slice(0, 3);
+      if (act && !act.facturado_at && act.estado !== "facturado" && !ahora.has(String(act.id)) && !sumidos.some(x => x.id === String(act.id))) sumidos.push({ id: String(act.id), fila: act });
+      if (sumidos.length) {
+        const ps = await sbGet("pedidos", "id=in.(" + sumidos.map(x => x.id).join(",") + ")&select=id,estado,agregados,agregado_por,agregado_at,agregado_n,agregado_situacion,cliente_id,cliente_nombre,codigo_corto,vendedor");
+        for (const q of (ps || [])) {
+          if (q.estado !== "pendiente" || !(Number(q.agregados) > 0)) continue;
+          const antes = sumidos.find(x => x.id === String(q.id)); const fila = antes && antes.fila;
+          if (!(Number(q.agregados || 0) > Number((fila && fila.agregados) || 0)) && q.agregado_situacion !== "pedido_reabierto") continue;
+          avisos.set(String(q.id), q);
+          const a = activo();
+          if (a && String(a.id) === String(q.id)) { avisarVolvio(q, a); cerrarPanel(); }
+          else if (typeof toast === "function") try { toast("↩ Volvió a Depósito: " + (q.cliente_nombre || "N° " + q.cliente_id), "mod"); } catch (e) {}
+        }
+      }
+      pintarAvisos();
+    } catch (e) {}
+    return r;
+  };
+  window.QrAgregadosFac = { version: "2026-12-13", avisos: () => [...avisos.values()] };
+})();
+</script>
 <script id="qrActualizador" data-sw="./service-worker.js">
 /* ═══════════════════════════════════════════════════════════════════
    ACTUALIZADOR COMÚN (19/11/2026) — Reparto, Caja, Depósito, Facturación y Admin.

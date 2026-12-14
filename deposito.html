@@ -1320,7 +1320,7 @@ async function cargarPedidos() {
     const data = await sbGet("pedidos",
       "estado=in.(pendiente,armado)&order=fecha_entrega.asc,created_at.asc&limit=200");
     setConn("online");
-    const hash = JSON.stringify(data.map(p => p.id+"|"+p.estado+"|"+(p.armado_por||"")));
+    const hash = JSON.stringify(data.map(p => p.id+"|"+p.estado+"|"+(p.armado_por||"")+"|"+(p.agregados||0)));   /* 13/12/2026 · agregados del vendedor: la lista se redibuja cuando llega un agregado */
     if (hash !== _pedidosHash) {
       _pedidosHash = hash;
       pedidosCache = data;
@@ -9348,6 +9348,189 @@ body.dep-celu #qrLector .lq-res.vacio{ padding:8px 10px; font-size:13.5px }
     "#btnArmar.qr-hab-listo:not(:disabled){white-space:normal;line-height:1.25}";
   (document.head || document.documentElement).appendChild(css);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", tras); else tras();
+})();
+</script>
+<style id="qrAgregadosDepCss">
+/* 13/12/2026 · agregados del vendedor */
+.dag-chip{display:inline-flex;align-items:center;gap:6px;margin-top:8px;padding:5px 9px;border-radius:7px;background:#ecfdf5;border:1.5px solid #10b981;color:#065f46;font:800 12.5px/1.2 system-ui,sans-serif}
+.item-row.dag-nuevo{border-left:5px solid #10b981;background:#f0fdf4}
+.item-row.dag-nuevo.armado{background:#f0fdf4}
+.dag-badge{display:inline-block;margin-top:4px;padding:3px 8px;border-radius:6px;background:#10b981;color:#fff;font:800 11.5px/1.2 system-ui,sans-serif;letter-spacing:.2px}
+.dag-velo{position:fixed;inset:0;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;z-index:10080;padding:14px}
+.dag-hoja{background:#fff;color:#0f172a;border-radius:18px;width:min(560px,100%);max-height:92vh;overflow:auto;display:grid;gap:12px;padding:20px 18px;box-shadow:0 24px 60px rgba(0,0,0,.35);border-top:8px solid #10b981;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.dag-hoja h3{margin:0;font-size:22px;line-height:1.2}
+.dag-hoja .dag-sub{font-size:15px;color:#334155;line-height:1.4}
+.dag-hoja .dag-sub b{color:#0f172a}
+.dag-lista{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.dag-lista li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:#f0fdf4;border:1.5px solid #86efac;font-size:16px;font-weight:700}
+.dag-lista li .dag-q{flex:none;min-width:40px;text-align:center;padding:4px 8px;border-radius:8px;background:#10b981;color:#fff;font-weight:900}
+.dag-lista li .dag-qr{flex:none;font-size:11px;font-weight:800;color:#075985;background:#e0f2fe;padding:3px 7px;border-radius:6px}
+.dag-nota{padding:10px 12px;border-radius:10px;background:#fefce8;border:1.5px solid #facc15;color:#713f12;font-size:14px;line-height:1.4}
+.dag-nota.qr{background:#e0f2fe;border-color:#38bdf8;color:#0c4a6e}
+.dag-ok{min-height:54px;border-radius:12px;border:none;background:#0f7a43;color:#fff;font:800 17px system-ui,sans-serif;cursor:pointer}
+.dag-ok:focus-visible{outline:3px solid #2563eb;outline-offset:2px}
+.dag-avisos{display:grid;gap:8px;margin:0 0 10px}
+.dag-avisos:empty{display:none}
+.dag-aviso{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;font:600 14px/1.35 system-ui,sans-serif;color:#0f172a;background:#ecfdf5;border:1.5px solid #10b981}
+.dag-aviso.volvio{background:#fffbeb;border-color:#f59e0b}
+.dag-aviso .dag-av-t{flex:1;min-width:0}
+.dag-aviso .dag-av-t b{color:#0f172a}
+.dag-aviso button{flex:none;min-height:38px;padding:6px 12px;border-radius:9px;border:1.5px solid #0f172a;background:#0f172a;color:#fff;font:800 13px system-ui,sans-serif;cursor:pointer}
+.dag-aviso .dag-av-x{background:transparent;color:#334155;border-color:#cbd5e1;min-width:38px}
+@media (max-width:480px){.dag-aviso{flex-wrap:wrap}.dag-aviso .dag-av-t{flex-basis:100%}}
+</style>
+<script id="qrAgregadosDep">
+/* ═══ AGREGADOS del vendedor — 13/12/2026 · agregados del vendedor ═══ */
+(function () {
+  "use strict";
+  if (window.__qrAgregadosDep) return; window.__qrAgregadosDep = true;
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const hhmm = iso => { try { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false }); } catch (e) { return ""; } };
+  const esQr = i => /QUERUCLOR/i.test(String((i && i.descripcion) || ""));
+  const KEY = "dag_vistos_v1";
+  let vistos = new Set(); try { vistos = new Set(JSON.parse(localStorage.getItem(KEY) || "[]")); } catch (e) {}
+  const marcarVistos = ops => { ops.forEach(o => vistos.add(o)); try { localStorage.setItem(KEY, JSON.stringify([...vistos].slice(-300))); } catch (e) {} };
+  const activo = () => (typeof pedidoActivo !== "undefined" && pedidoActivo) || null;
+  const items = () => (typeof itemsActivos !== "undefined" && Array.isArray(itemsActivos)) ? itemsActivos : [];
+
+  /* ── Avisos arriba de la lista: qué llegó y por qué (va en la fila del pedido: sin consultas nuevas) ── */
+  const KEY_AV = "dag_avisos_v1";
+  let cerrados = new Set(); try { cerrados = new Set(JSON.parse(localStorage.getItem(KEY_AV) || "[]")); } catch (e) {}
+  const claveAv = p => p.id + "|" + (p.agregados || 0);
+  function guardarAv() { try { localStorage.setItem(KEY_AV, JSON.stringify([...cerrados].slice(-200))); } catch (e) {} }
+  function cerrarAv(p) { cerrados.add(claveAv(p)); guardarAv(); pintarAvisos(); }
+  function textoAv(p) {
+    const q = esc(String(p.agregado_por || p.vendedor || "El vendedor").toUpperCase()), n = Number(p.agregado_n || p.agregados || 0), arts = n + (n === 1 ? " artículo" : " artículos");
+    const cli = "<b>" + esc(p.cliente_nombre || ("Cliente " + p.cliente_id)) + "</b> (N° " + esc(p.cliente_id || "—") + ")", hora = p.agregado_at ? " a las " + esc(hhmm(p.agregado_at)) : "";
+    const veces = Number(p.agregados) > 1 ? " · " + Number(p.agregados) + ".º agregado a este pedido" : "";   // el texto describe el último; la cuenta total va aparte
+    if (p.agregado_situacion === "pedido_reabierto") return { clase: "volvio", html: "↩ <b>Volvió de Facturación.</b> " + q + " agregó " + arts + hora + " al pedido de " + cli + ": estaba listo esperando que lo facturen y vuelve acá para que se los sumen. Lo ya armado se conserva." + veces };
+    if (p.agregado_situacion === "queruclor_reabierta") return { clase: "volvio", html: "🧴 <b>Queruclor se reabrió.</b> " + q + " agregó " + arts + hora + " al pedido de " + cli + ": la parte Queruclor estaba lista; hay etiquetas nuevas para imprimir en el celular." + veces };
+    return { clase: "nuevo", html: "➕ " + q + " agregó " + arts + hora + " al pedido de " + cli + (p.agregado_situacion === "armando" && p.armado_por ? " (lo está armando " + esc(p.armado_por) + ")" : "") + "." + veces };
+  }
+  function pintarAvisos() {
+    const box = document.getElementById("listaPedidos"); if (!box) return;
+    let strip = document.getElementById("dagAvisos");
+    if (!strip) {
+      strip = document.createElement("div"); strip.id = "dagAvisos"; strip.className = "dag-avisos"; box.parentNode.insertBefore(strip, box);
+      strip.addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b) return; const p = (typeof pedidosCache !== "undefined" ? pedidosCache : []).find(x => String(x.id) === b.dataset.id); if (!p) return; cerrarAv(p); if (b.dataset.abrir && typeof pedidoClick === "function") pedidoClick(p.id); });
+    }
+    const lim = Date.now() - 3 * 3600e3, abierto = (typeof pedidoActivo !== "undefined" && pedidoActivo) ? String(pedidoActivo.id) : null;
+    const avisos = (typeof pedidosCache !== "undefined" ? pedidosCache : []).filter(p => Number(p.agregados) > 0 && p.estado === "pendiente" && p.agregado_at && new Date(p.agregado_at).getTime() > lim && !cerrados.has(claveAv(p)))
+      .filter(p => { if (String(p.id) !== abierto) return true; cerrados.add(claveAv(p)); guardarAv(); return false; })   // el que está abierto en este dispositivo ya se ve: su aviso sobra
+      .sort((a, b) => new Date(b.agregado_at) - new Date(a.agregado_at));
+    const html = avisos.map(p => { const t = textoAv(p); return '<div class="dag-aviso ' + t.clase + '"><div class="dag-av-t">' + t.html + '</div><button type="button" data-id="' + esc(p.id) + '" data-abrir="1">Abrir pedido</button><button type="button" class="dag-av-x" data-id="' + esc(p.id) + '" aria-label="Cerrar">✕</button></div>'; }).join("");
+    if (strip._html !== html) { strip.innerHTML = html; strip._html = html; }
+  }
+
+  /* ── Lista: chip en la tarjeta ── */
+  const prevLista = window.renderLista;
+  if (typeof prevLista === "function") window.renderLista = function () {
+    const r = prevLista.apply(this, arguments);
+    try { pintarAvisos(); } catch (e) {}
+    try {
+      (typeof pedidosCache !== "undefined" ? pedidosCache : []).filter(p => Number(p.agregados) > 0).forEach(p => {
+        const card = document.querySelector('.pedido-card[onclick="pedidoClick(\'' + p.id + '\')"]');
+        if (!card || card.querySelector(".dag-chip")) return;
+        const n = Number(p.agregados), c = document.createElement("div"); c.className = "dag-chip";
+        c.textContent = "➕ " + n + (n === 1 ? " artículo agregado" : " artículos agregados") + (p.agregado_por ? " · " + p.agregado_por : "") + (p.agregado_at ? " " + hhmm(p.agregado_at) : "");
+        card.appendChild(c);
+      });
+    } catch (e) {}
+    return r;
+  };
+
+  /* ── Renglones: marca NUEVO ── */
+  const prevRow = window.renderItemRow;
+  if (typeof prevRow === "function") window.renderItemRow = function (item, idx) {
+    let html = prevRow.apply(this, arguments);
+    try {
+      if (item && item.agregado_op) {
+        const marca = 'id="idesc-' + item.id + '"', i = html.indexOf(marca), j = i >= 0 ? html.indexOf("</div>", i) : -1;
+        if (j >= 0) {
+          const quien = item.agregado_por || (activo() && activo().agregado_por) || "el vendedor";
+          html = html.slice(0, j + 6) + '<div class="dag-badge">➕ NUEVO · agregado por ' + esc(quien) + (item.agregado_at ? " a las " + esc(hhmm(item.agregado_at)) : "") + "</div>" + html.slice(j + 6);
+        }
+        html = html.replace('class="item-row ', 'class="item-row dag-nuevo ');
+      }
+    } catch (e) {}
+    return html;
+  };
+
+  /* ── El aviso grande ── */
+  let abierto = false;
+  function avisar(nuevos) {
+    const p = activo(); if (!p || abierto) return;
+    abierto = true;
+    const ops = [...new Set(nuevos.map(i => i.agregado_op))];
+    const quien = nuevos[0].agregado_por || p.agregado_por || p.vendedor || "El vendedor", hora = hhmm(nuevos[0].agregado_at || p.agregado_at);
+    const nQr = nuevos.filter(esQr).length, n = nuevos.length;
+    const v = document.createElement("div"); v.className = "dag-velo";
+    v.innerHTML = '<div class="dag-hoja" role="dialog" aria-modal="true"><h3>➕ ' + esc(String(quien).toUpperCase()) + " agregó " + n + (n === 1 ? " artículo" : " artículos") + " a este pedido</h3>" +
+      '<div class="dag-sub"><b>N° ' + esc(p.cliente_id || "—") + "</b> · " + esc(p.cliente_nombre || "") + (hora ? " · a las <b>" + esc(hora) + "</b>" : "") + "</div>" +
+      '<ul class="dag-lista">' + nuevos.map(i => '<li><span class="dag-q">' + esc(i.cantidad) + "</span><span style=\"flex:1;min-width:0\">" + esc(String(i.descripcion || "").replace(/\s*—\s*QUERUCLOR.*$/i, "")) + "</span>" + (esQr(i) ? '<span class="dag-qr">QUERUCLOR</span>' : "") + "</li>").join("") + "</ul>" +
+      '<div class="dag-nota">Lo que ya tildaste <b>se mantiene</b>. Los nuevos aparecen <b>abajo de la lista</b>, marcados <b>NUEVO</b>.</div>' +
+      (nQr ? '<div class="dag-nota qr"><b>Queruclor:</b> ' + (nQr === 1 ? "hay 1 artículo nuevo" : "hay " + nQr + " artículos nuevos") + ". Si la parte Queruclor ya estaba lista, se <b>reabrió</b>: en el celular lector imprimí <b>solo las etiquetas nuevas</b> y marcala lista otra vez.</div>" : "") +
+      '<button type="button" class="dag-ok">Entendido, sumarlos</button></div>';
+    const cerrar = () => {
+      v.remove(); abierto = false; marcarVistos(ops);
+      try { if (window.QRSrv && typeof QRSrv.rpcAsync === "function") QRSrv.rpcAsync("qr_agregado_visto", { p: { pedido: p.id, quien: (typeof armadorActual !== "undefined" && armadorActual) || "" } }).catch(() => {}); } catch (e) {}
+      pintar();
+      setTimeout(revisar, 50);                                  // si entró otro agregado mientras el aviso estaba abierto
+    };
+    v.addEventListener("click", ev => { if (ev.target.closest(".dag-ok")) cerrar(); });
+    document.body.appendChild(v);
+    setTimeout(() => { const b = v.querySelector(".dag-ok"); if (b) b.focus(); }, 30);
+  }
+  /* Los renglones nuevos se dibujan cuando no hay una edición abierta (si la hay, apenas se cierre). */
+  let esperando = 0;
+  function pintar() {
+    clearInterval(esperando);
+    const ir = () => { try { if (typeof hayEdicionAbierta === "function" && hayEdicionAbierta()) return false; if (typeof renderItems === "function") renderItems(); return true; } catch (e) { return true; } };
+    if (!ir()) esperando = setInterval(() => { if (!activo() || ir()) clearInterval(esperando); }, 1000);
+  }
+  function revisar(origen) {
+    const p = activo(); if (!p) return;
+    const nuevos = items().filter(i => i.agregado_op && !vistos.has(i.agregado_op));
+    if (!nuevos.length) return;
+    /* ¿Lo estaban armando? Abierto en esta pantalla cuando llegó; o, al abrirlo, ya con tildes propios o con una parte tomada/lista
+       (Queruclor impresa o lista, Habituales lista). Sin tocar: se suman sin aviso. */
+    const bloqueTocado = b => { try { const e = window.Bloques && Bloques.estado(p.id, b); return !!(e && (e.tomado_por || e.listo || e.listo_por)); } catch (e) { return false; } };
+    const tocado = origen === "remoto" || items().some(i => !i.agregado_op && i.armado) || bloqueTocado("queruclor") || bloqueTocado("habituales");
+    if (!tocado) { marcarVistos([...new Set(nuevos.map(i => i.agregado_op))]); return; }
+    avisar(nuevos);
+  }
+
+  const prevAbrir = window.abrirPedido;
+  if (typeof prevAbrir === "function") window.abrirPedido = async function () {
+    const r = await prevAbrir.apply(this, arguments);
+    try { const p = activo(); if (p && Number(p.agregados) > 0 && !cerrados.has(claveAv(p))) cerrarAv(p); } catch (e) {}   // abierto: el aviso de la lista ya cumplió
+    try { revisar("abrir"); } catch (e) {}
+    return r;
+  };
+  const prevRec = window.recargarItems;
+  if (typeof prevRec === "function") window.recargarItems = async function () {
+    const antes = new Set(items().filter(i => i.agregado_op).map(i => i.agregado_op));
+    const r = await prevRec.apply(this, arguments);
+    try { if (items().some(i => i.agregado_op && !antes.has(i.agregado_op))) revisar("remoto"); } catch (e) {}
+    return r;
+  };
+  /* El canal de «pedidos» también trae el agregado (agregados subió): se recargan los renglones y se refresca la cabecera. */
+  const prevRemoto = window.pedidoCambioRemoto;
+  if (typeof prevRemoto === "function") window.pedidoCambioRemoto = function (rec) {
+    try {
+      const p = activo();
+      if (rec && p && String(rec.id) === String(p.id) && Number(rec.agregados || 0) > Number(p.agregados || 0)) {
+        p.agregados = rec.agregados; p.agregado_por = rec.agregado_por; p.agregado_at = rec.agregado_at;
+        cerrados.add(claveAv(p)); guardarAv();                      // llegó con el pedido abierto acá: el aviso de la lista sobra
+        if (rec.observaciones != null) p.observaciones = rec.observaciones;
+        if (rec.productos_raw != null) p.productos_raw = rec.productos_raw;
+        const ds = document.getElementById("detSub"); if (ds) ds.textContent = "Vendedor: " + (p.vendedor || "—") + " · " + (p.observaciones || "Sin obs.");
+        if (typeof recargarItems === "function") recargarItems();
+      }
+    } catch (e) {}
+    return prevRemoto.apply(this, arguments);
+  };
+  window.QrAgregadosDep = { revisar, vistos: () => [...vistos], version: "2026-12-13" };
 })();
 </script>
 <script id="qrActualizador" data-sw="./service-worker.js">
