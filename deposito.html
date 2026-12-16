@@ -1009,7 +1009,7 @@ body{ padding-bottom:22px }
       <div id="detNumDiario" style="display:none;font-size:12px;font-weight:700;color:var(--muted);margin-top:2px;"></div>
       <div class="det-entrega" id="detEntrega" style="margin-top:10px;">—</div>
       <div class="det-sub"    id="detSub">—</div>
-      <div class="armador-chip" id="armadorChip" style="display:none">
+      <div class="armador-chip" id="armadorChip" style="display:none;cursor:pointer" onclick="armadorCambiar()" title="Tocá para corregir el nombre">
         🧑‍🏭 Armando: <strong id="armadorNombre"></strong>
       </div>
     </div>
@@ -1039,6 +1039,8 @@ body{ padding-bottom:22px }
     <div class="modal-sub">Tu nombre se guarda en cada item que marques.</div>
     <input class="modal-input" id="inputArmador" type="text" placeholder="Tu nombre..." maxlength="40"
       onkeydown="if(event.key==='Enter')confirmarArmador()"/>
+    <div class="qr-chips" id="armadorSug" aria-label="Nombres usados"></div>
+    <div class="modal-sub" style="margin-top:6px">Tocá tu nombre si ya está: así se escribe siempre igual.</div>
     <div class="modal-btns">
       <button class="modal-btn cancel" onclick="cerrarModalArmador()">Cancelar</button>
       <button class="modal-btn ok"     onclick="confirmarArmador()">Empezar ✓</button>
@@ -1399,6 +1401,7 @@ function pedidoClick(id) {
   // Mostrar modal armador pre-llenado con último nombre
   const inp = document.getElementById("inputArmador");
   inp.value = armadorActual;
+  armadorPintarSug();
   document.getElementById("modalArmador").style.display = "flex";
   setTimeout(() => inp.focus(), 100);
 }
@@ -1408,9 +1411,50 @@ function cerrarModalArmador() {
   document.getElementById("modalArmador").style.display = "none";
 }
 
+// 16/12/2026 · nombre del armador: el nombre se guarda con la escritura conocida (Adria / adrian / ADRIAN → Adrian) y el modal ofrece los nombres usados.
+const ARMADORES_BASE = ["Adrian", "Rodri"];
+const armadorNorm = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, " ").toLowerCase();
+const armadorDist = (a, b) => { const m = a.length, n = b.length; if (Math.abs(m - n) > 1) return 2; let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; } return prev[n]; };
+function armadorConocidos() {
+  const c = new Map();   // clave normalizada → { nombre (escritura más usada), n }
+  const suma = (nom, k) => { const key = armadorNorm(nom); if (!key) return; const e = c.get(key) || { nombre: String(nom).trim(), n: 0, v: new Map() }; e.n += k; e.v.set(String(nom).trim(), (e.v.get(String(nom).trim()) || 0) + k); c.set(key, e); };
+  ARMADORES_BASE.forEach(n => suma(n, 1));
+  (typeof pedidosCache !== "undefined" ? pedidosCache : []).forEach(p => { if (p && p.armado_por) suma(p.armado_por, 1); });
+  // Escritura canónica: la más usada; si empatan, la que empieza con mayúscula.
+  for (const e of c.values()) e.nombre = [...e.v.entries()].sort((a, b) => b[1] - a[1] || (/^[A-ZÁÉÍÓÚÑ]/.test(b[0]) ? 1 : 0) - (/^[A-ZÁÉÍÓÚÑ]/.test(a[0]) ? 1 : 0))[0][0];
+  // Un nombre a una letra de otro más usado y de 4+ letras es un error de tipeo, no otra persona: no se ofrece.
+  const lista = [...c.entries()].sort((a, b) => b[1].n - a[1].n);
+  const fin = [];
+  for (const [k, e] of lista) { if (k.length >= 4 && fin.some(x => armadorDist(x.k, k) <= 1 && x.e.n >= e.n)) continue; fin.push({ k, e }); }
+  return fin.map(x => x.e.nombre);
+}
+function armadorCanonico(nombre) {
+  const key = armadorNorm(nombre); if (!key) return { nombre: "", corregido: false };
+  const con = armadorConocidos();
+  const exacto = con.find(n => armadorNorm(n) === key); if (exacto) return { nombre: exacto, corregido: exacto !== String(nombre).trim() };
+  if (key.length >= 4) { const cerca = con.find(n => armadorNorm(n).length >= 4 && armadorDist(armadorNorm(n), key) <= 1); if (cerca) return { nombre: cerca, corregido: true }; }
+  const limpio = String(nombre).trim().replace(/\s+/g, " ");
+  return { nombre: limpio.charAt(0).toUpperCase() + limpio.slice(1), corregido: false };
+}
+function armadorPintarSug() {
+  const box = document.getElementById("armadorSug"); if (!box) return;
+  box.innerHTML = armadorConocidos().map(n => '<button type="button" class="qr-chip arm" style="cursor:pointer;border:0" onclick="armadorElegir(this.textContent)">' + n.replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch])) + "</button>").join("");
+}
+function armadorElegir(n) { const inp = document.getElementById("inputArmador"); inp.value = n; confirmarArmador(); }
+function armadorCambiar() {
+  if (typeof pedidoActivo === "undefined" || !pedidoActivo) return;
+  pendingPedidoId = pedidoActivo.id;
+  const inp = document.getElementById("inputArmador"); inp.value = armadorActual;
+  armadorPintarSug();
+  document.getElementById("modalArmador").style.display = "flex";
+  setTimeout(() => { inp.focus(); inp.select(); }, 100);
+}
 async function confirmarArmador() {
-  const nombre = document.getElementById("inputArmador").value.trim();
+  const c = armadorCanonico(document.getElementById("inputArmador").value);
+  const nombre = c.nombre;
   if (!nombre) { document.getElementById("inputArmador").focus(); return; }
+  if (c.corregido && typeof toast === "function") toast("Guardado como " + nombre);
   armadorActual = nombre;
   localStorage.setItem("depositoArmador", nombre);
   document.getElementById("modalArmador").style.display = "none";
