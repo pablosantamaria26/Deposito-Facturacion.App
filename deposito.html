@@ -774,6 +774,25 @@
   .modal-btn.cancel{background:var(--bg);border:2px solid var(--border);color:var(--muted)}
   .modal-btn:active{transform:scale(.97)}
 
+  /* ── 17/12/2026 · confirmar envío ── */
+  #ceBox{border-top:5px solid var(--ok);max-height:calc(100dvh - 12px);overflow-y:auto;overscroll-behavior:contain}
+  #ceBox.incompleto{border-top-color:var(--hoy)}
+  #ceBox.incompleto #ceTitulo{color:var(--hoy)}
+  #ceCliente{margin-bottom:12px;font-weight:700;color:var(--text);overflow-wrap:anywhere}
+  .ce-cifras{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+  .ce-cifra{border:2px solid var(--border);border-radius:14px;padding:10px 12px;text-align:center}
+  .ce-cifra b{display:block;font-size:30px;line-height:1.1;font-weight:900}
+  .ce-cifra span{font-size:13px;font-weight:700;color:var(--muted)}
+  .ce-cifra.mal{border-color:var(--hoy);background:#fff1f2}
+  .ce-cifra.mal b{color:var(--hoy)}
+  .ce-btns{display:grid;grid-template-columns:1fr;gap:12px}
+  #ceBox:not(.incompleto) .ce-btns{grid-template-columns:1fr 1fr}
+  #ceBox:not(.incompleto) .ce-seguir{background:var(--bg);border:2px solid var(--border);color:var(--muted)}
+  .ce-enviar{background:var(--ok);color:#fff}
+  #ceBox.incompleto .ce-enviar{background:var(--hoy);color:#fff;font-size:15px}
+  .ce-enviar:disabled{opacity:.45;cursor:not-allowed}
+  body.dark-forced .ce-cifra.mal{background:transparent}
+
   /* ── MODAL DESTILDAR ── */
   #modalDestildar .modal-box{border-top:4px solid var(--hoy)}
   .modal-btn.danger{background:var(--hoy);color:#fff}
@@ -1048,14 +1067,16 @@ body{ padding-bottom:22px }
   </div>
 </div>
 
-<!-- ── Modal: Confirmar envío sin items ── -->
-<div class="modal-over" id="modalConfirmEnvio">
-  <div class="modal-box" style="border-top:4px solid var(--pend)">
-    <div class="modal-title">📦 Sin items marcados</div>
-    <div class="modal-sub">¿Enviar el pedido sin ningún item tildado? Todos quedarán como faltantes en facturación.</div>
-    <div class="modal-btns">
-      <button class="modal-btn cancel" onclick="document.getElementById('modalConfirmEnvio').style.display='none'">Cancelar</button>
-      <button class="modal-btn ok"     onclick="confirmarEnvioVacio()">Sí, enviar</button>
+<!-- ── Modal: Confirmar envío a Facturación (17/12/2026 · confirmar envío) ── -->
+<div class="modal-over" id="modalConfirmEnvio" onclick="if(event.target===this)cancelarEnvio()">
+  <div class="modal-box" id="ceBox" role="dialog" aria-modal="true" aria-labelledby="ceTitulo">
+    <div class="modal-title" id="ceTitulo">¿Enviar a Facturación?</div>
+    <div class="modal-sub" id="ceCliente"></div>
+    <div class="ce-cifras" id="ceCifras"></div>
+    <div class="modal-sub" id="ceTexto"></div>
+    <div class="ce-btns">
+      <button class="modal-btn ok ce-seguir" id="ceSeguir" onclick="cancelarEnvio()">Seguir armando</button>
+      <button class="modal-btn ce-enviar" id="ceEnviar" data-escribe onclick="confirmarEnvioVacio()" disabled>Sí, enviar</button>
     </div>
   </div>
 </div>
@@ -1803,18 +1824,58 @@ function actualizarProgreso() {
 // ── COMPLETAR ──
 let _enviando = false;
 
+// 17/12/2026 · confirmar envío: siempre se confirma; sin terminar, cartel rojo y el botón de enviar espera 3 s (un toque sin querer no lo manda).
+let _ceTimer = null, _cePedido = null;
+function _ceCerrar() {
+  clearInterval(_ceTimer); _ceTimer = null; _cePedido = null;
+  const m = document.getElementById("modalConfirmEnvio"); if (m) m.style.display = "none";
+  document.removeEventListener("keydown", _ceTecla, true);
+}
+function _ceTecla(e) { if (e.key === "Escape") { e.preventDefault(); cancelarEnvio(); } else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); } }
+function cancelarEnvio() { _ceCerrar(); }
+
 async function completarPedido() {
   if (_enviando || !pedidoActivo || pedidoActivo.estado==="armado") return;
+  const total = itemsActivos.length;
   const armados = itemsActivos.filter(i => i.armado).length;
-  if (itemsActivos.length > 0 && armados === 0) {
-    document.getElementById("modalConfirmEnvio").style.display = "flex";
-    return;
+  const faltan = total - armados;
+  const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const box = document.getElementById("ceBox"), btn = document.getElementById("ceEnviar");
+  const incompleto = faltan > 0;
+  box.classList.toggle("incompleto", incompleto);
+  document.getElementById("ceTitulo").textContent = incompleto ? "¿Enviar sin terminar de armar?" : "¿Enviar a Facturación?";
+  document.getElementById("ceCliente").textContent = [pedidoActivo.cliente_nombre, pedidoActivo.cliente_id ? "N° " + pedidoActivo.cliente_id : ""].filter(Boolean).join(" · ");
+  document.getElementById("ceCifras").innerHTML =
+    '<div class="ce-cifra"><b>' + armados + '</b><span>armados de ' + total + '</span></div>' +
+    '<div class="ce-cifra' + (incompleto ? " mal" : "") + '"><b>' + faltan + '</b><span>' + (faltan === 1 ? "falta tildar" : "faltan tildar") + '</span></div>';
+  document.getElementById("ceTexto").innerHTML = incompleto
+    ? (armados === 0 ? "No hay <b>ningún</b> artículo tildado. " : "") + "Si lo enviás ahora, " + (faltan === 1 ? "ese artículo va" : "esos <b>" + faltan + " artículos van</b>") + " a Facturación <b>como faltantes</b>. ¿Seguro que ya terminaste?"
+    : "Está todo tildado. El pedido pasa a Facturación.";
+  const etiqueta = incompleto ? "Enviar igual con " + faltan + " faltante" + (faltan === 1 ? "" : "s") : "Sí, enviar";
+  let espera = incompleto ? 3 : 0;
+  btn.disabled = true;
+  btn.textContent = incompleto ? etiqueta + " (" + espera + ")" : etiqueta;
+  clearInterval(_ceTimer);
+  _cePedido = pedidoActivo.id;
+  if (incompleto) {
+    _ceTimer = setInterval(() => {
+      espera--;
+      if (espera > 0) { btn.textContent = etiqueta + " (" + espera + ")"; return; }
+      clearInterval(_ceTimer); _ceTimer = null; btn.textContent = etiqueta; btn.disabled = false;
+    }, 1000);
+  } else {
+    _ceTimer = setTimeout(() => { _ceTimer = null; btn.disabled = false; }, 800);
   }
-  await _ejecutarArmar();
+  document.getElementById("modalConfirmEnvio").style.display = "flex";
+  document.addEventListener("keydown", _ceTecla, true);
 }
 
 async function confirmarEnvioVacio() {
-  document.getElementById("modalConfirmEnvio").style.display = "none";
+  const btn = document.getElementById("ceEnviar");
+  if (btn && btn.disabled) return;
+  const mismo = _cePedido != null && pedidoActivo && String(_cePedido) === String(pedidoActivo.id);
+  _ceCerrar();
+  if (!mismo || pedidoActivo.estado === "armado") return;
   await _ejecutarArmar();
 }
 
